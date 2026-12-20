@@ -1,0 +1,145 @@
+// Shared types, constants and small helpers for the Chromed app UI.
+
+import type { IconName } from "../icons";
+
+export type Tab = "chat" | "team" | "bots" | "approvals" | "activity" | "github" | "email" | "memory" | "settings";
+export type Strategy = "single" | "parallel" | "team";
+
+export interface Bot {
+  id: string;
+  name: string;
+  mode: string;
+  model: string;
+  customPrompt?: string;
+  repo?: string;
+  branch?: string;
+  tools?: string[];
+  emailTo?: string;
+  schedule?: string;
+  instruction?: string;
+  enabled?: boolean;
+  lastReply?: string;
+  lastModel?: string;
+  lastProvider?: string;
+  lastRun?: number;
+  lastError?: string | null;
+}
+
+export interface Step { tool: string; args: string; result: string }
+export interface SubResult {
+  botId?: string;
+  name: string;
+  reply: string;
+  images?: string[];
+  steps?: Step[];
+  model?: string;
+  provider?: string;
+  error?: string;
+  task?: string;
+}
+
+export interface ChatMsg {
+  kind: "user" | "bot" | "team";
+  text: string;
+  botName?: string;
+  model?: string;
+  steps?: Step[];
+  images?: string[];
+  files?: string[];
+  results?: SubResult[];
+  error?: boolean;
+  pending?: boolean;
+}
+
+export interface Attachment { name: string; text: string }
+
+export const FEATURES = [
+  { key: "kilo", label: "Kilo free models" },
+  { key: "openrouter", label: "OpenRouter fallback" },
+  { key: "groq", label: "Groq fallback" },
+  { key: "navy", label: "Navy fallback" },
+  { key: "openai", label: "OpenAI fallback" },
+  { key: "githubPat", label: "GitHub fine-grained PAT (env)" },
+  { key: "emailSend", label: "Send email (Resend)" },
+  { key: "emailInbound", label: "Read email (inbound)" },
+  { key: "database", label: "Postgres save" },
+  { key: "cron", label: "Cron jobs" },
+] as const;
+
+export const TOOL_LABELS: Record<string, string> = {
+  web_search: "web search",
+  fetch_url: "read a page",
+  generate_image: "make images",
+  repo_tree: "list repo files",
+  repo_read_file: "read repo files",
+  repo_write_file: "write files + commit",
+  repo_list_commits: "see commits",
+  repo_issues: "read issues",
+  repo_create_issue: "open issues",
+  send_email: "send email",
+  list_email: "read inbox",
+  remember: "remember facts",
+  delegate_task: "hand work to another bot",
+};
+export const DEFAULT_TOOLS = ["web_search", "fetch_url", "repo_tree", "repo_read_file", "remember"];
+
+export const STRATEGY_OPTIONS = [
+  { value: "single", label: "One bot", blurb: "just the active bot answers" },
+  { value: "parallel", label: "All bots at once", blurb: "every enabled bot answers the same prompt" },
+  { value: "team", label: "Team mode", blurb: "a planner splits the job, bots merge answers" },
+];
+
+export const SLASH: { cmd: string; hint: string; icon: IconName; usage: string }[] = [
+  { cmd: "/image", hint: "make an image from a prompt", icon: "image", usage: "/image a chrome robot in the rain" },
+  { cmd: "/search", hint: "search the live web", icon: "search", usage: "/search best free model gateways" },
+  { cmd: "/repo", hint: "work on your connected GitHub repo", icon: "gitBranch", usage: "/repo fix the typo in readme.md" },
+  { cmd: "/team", hint: "planner splits the job, bots merge answers", icon: "users", usage: "/team audit my repo and draft a release email" },
+  { cmd: "/parallel", hint: "every bot answers at once", icon: "layers", usage: "/parallel roast my latest commit" },
+  { cmd: "/mode", hint: "override the mode", icon: "zap", usage: "/mode insane" },
+  { cmd: "/model", hint: "override the model", icon: "cpu", usage: "/model genius" },
+  { cmd: "/new", hint: "start a fresh chat", icon: "plus", usage: "/new" },
+  { cmd: "/clear", hint: "clear this chat", icon: "trash", usage: "/clear" },
+  { cmd: "/help", hint: "show shortcuts and commands", icon: "command", usage: "/help" },
+];
+
+export const EMPTY_BOT = {
+  name: "",
+  mode: "insane",
+  model: "auto",
+  customPrompt: "",
+  repo: "",
+  branch: "",
+  tools: DEFAULT_TOOLS as string[],
+  emailTo: "",
+  schedule: "",
+  instruction: "",
+  enabled: true,
+};
+
+export async function api(path: string, opts: RequestInit = {}) {
+  const res = await fetch(path, { ...opts, headers: { "content-type": "application/json", ...(opts.headers || {}) } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `http ${res.status}`);
+  return data;
+}
+
+export async function copyToClipboard(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const el = document.createElement("textarea");
+      el.value = text;
+      el.style.position = "fixed";
+      el.style.opacity = "0";
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand("copy");
+      document.body.removeChild(el);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}

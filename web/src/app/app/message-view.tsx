@@ -1,0 +1,320 @@
+"use client";
+
+// Chat pieces: pick menus, tool steps, images, the message view and the team panel.
+
+import React, { useEffect, useRef, useState } from "react";
+import { Markdown } from "../md";
+import { BotSigil, Icon, type IconName } from "../icons";
+import { api, copyToClipboard, type Bot, type ChatMsg, type Step, type SubResult } from "./shared";
+
+/* ── pick menu ────────────────────────────────────────── */
+
+export function Pick({
+  icon,
+  label,
+  title,
+  value,
+  options,
+  onChange,
+}: {
+  icon?: IconName;
+  label: string;
+  title?: string;
+  value: string;
+  options: { value: string; label: string; blurb?: string }[];
+  onChange: (v: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onDoc(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="pick" ref={ref}>
+      <button type="button" className={`pick-btn ${open ? "open" : ""}`} onClick={() => setOpen((o) => !o)} title={title} aria-haspopup="listbox" aria-expanded={open}>
+        {icon && <Icon name={icon} size={14} />}
+        <span className="pick-label">{label}</span>
+        <Icon name="chevronDown" size={13} className="pick-caret" />
+      </button>
+      {open && (
+        <div className="pick-pop" role="listbox">
+          {options.map((o) => (
+            <button
+              type="button"
+              key={o.value}
+              role="option"
+              aria-selected={o.value === value}
+              className={`pick-opt ${o.value === value ? "on" : ""}`}
+              onClick={() => {
+                onChange(o.value);
+                setOpen(false);
+              }}
+            >
+              <span className="po-txt">
+                <b>{o.label}</b>
+                {o.blurb ? <small>{o.blurb}</small> : null}
+              </span>
+              {o.value === value && <Icon name="check" size={14} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── chat message ─────────────────────────────────────── */
+
+export function Steps({ steps }: { steps: Step[] }) {
+  if (!steps?.length) return null;
+  return (
+    <details className="steps">
+      <summary>
+        <Icon name="terminal" size={13} /> {steps.length} tool call{steps.length > 1 ? "s" : ""}
+      </summary>
+      <ol>
+        {steps.map((s, i) => (
+          <li key={i}>
+            <code>{s.tool}</code> {s.args && s.args !== "{}" ? <span className="dim">({s.args.slice(0, 140)})</span> : null}
+            <pre>{s.result.slice(0, 400)}</pre>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+export function Images({ images }: { images?: string[] }) {
+  if (!images?.length) return null;
+  return (
+    <div className="imgs">
+      {images.map((u, i) => (
+        <a key={i} href={u} target="_blank" rel="noreferrer"><img src={u} alt="generated" loading="lazy" /></a>
+      ))}
+    </div>
+  );
+}
+
+export function MessageView({
+  m,
+  elapsed,
+  canRegenerate,
+  onRegenerate,
+}: {
+  m: ChatMsg;
+  elapsed: number;
+  canRegenerate?: boolean;
+  onRegenerate?: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    const ok = await copyToClipboard(m.text || "");
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    }
+  }
+
+  if (m.kind === "user") {
+    return (
+      <div className="msg user">
+        <div className="bub">
+          {m.text}
+          {m.files && m.files.length > 0 && (
+            <div className="files">
+              {m.files.map((f) => (
+                <span className="file-tag" key={f}><Icon name="file" size={12} /> {f}</span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (m.kind === "team") {
+    const running = Boolean(m.pending);
+    return (
+      <div className="msg bot">
+        <div className="av"><Icon name="users" size={17} /></div>
+        <div className="col">
+          <div className="who">
+            <span>team</span>
+            {m.results && m.results.length > 0 && !running && <span className="mdl">{m.results.length} bot{m.results.length > 1 ? "s" : ""}</span>}
+          </div>
+          {running ? (
+            <div className="bub">
+              <span className="thinking"><i /><i /><i /></span>
+              <span className="dim thinking-txt">the bots are all working on it{elapsed > 0.3 ? ` · ${elapsed.toFixed(1)}s` : "…"}</span>
+            </div>
+          ) : (
+            <>
+              {m.text && (
+                <div className="bub">
+                  <Markdown text={m.text} />
+                </div>
+              )}
+              {m.text && (
+                <div className="msg-actions">
+                  <button type="button" className="icon-btn" onClick={copy} title="Copy reply">
+                    <Icon name={copied ? "check" : "copy"} size={14} /> <span>{copied ? "copied" : "copy"}</span>
+                  </button>
+                  {canRegenerate && onRegenerate && (
+                    <button type="button" className="icon-btn" onClick={onRegenerate} title="Run this prompt again">
+                      <Icon name="refresh" size={14} /> <span>retry</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {m.results && m.results.length > 0 && (
+                <div className="sub-bots">
+                  {m.results.map((r, i) => (
+                    <details key={i} className="sub-bot" open={!r.error}>
+                      <summary className="h">
+                        <span className="sb-av">{r.error ? <Icon name="alert" size={14} /> : <BotSigil name={r.name} size={22} />}</span>
+                        <span className="sb-name">{r.name || "bot"}</span>
+                        {r.model ? <span className="tag">{r.model.split("/").pop()}</span> : null}
+                        {r.task ? <span className="task" title={r.task}><i>—</i> {r.task}</span> : <span className="task" />}
+                      </summary>
+                      <div className="bd">
+                        <Markdown text={r.reply || ""} />
+                        <Images images={r.images} />
+                        <Steps steps={r.steps || []} />
+                      </div>
+                    </details>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // single bot message
+  return (
+    <div className="msg bot">
+      <BotSigil name={m.botName} size={32} className="msg-sigil" />
+      <div className="col">
+        <div className="who">
+          <span>{m.botName || "chromed"}</span>
+          {m.model && <span className="mdl">{m.model.split("/").pop()}</span>}
+        </div>
+        {m.pending ? (
+          <div className="bub">
+            <span className="thinking"><i /><i /><i /></span>
+            <span className="dim thinking-txt">thinking{elapsed > 0.3 ? ` · ${elapsed.toFixed(1)}s` : "…"}</span>
+          </div>
+        ) : (
+          <div className="bub" style={m.error ? { color: "var(--text)" } : undefined}>
+            {m.error && <span className="err-badge"><Icon name="alert" size={13} /> error</span>}
+            <Markdown text={m.text} />
+          </div>
+        )}
+        {!m.pending && <Images images={m.images} />}
+        {!m.pending && <Steps steps={m.steps || []} />}
+        {!m.pending && (m.text || m.images?.length) && (
+          <div className="msg-actions">
+            {m.text && (
+              <button type="button" className="icon-btn" onClick={copy} title="Copy reply">
+                <Icon name={copied ? "check" : "copy"} size={14} /> <span>{copied ? "copied" : "copy"}</span>
+              </button>
+            )}
+            {canRegenerate && onRegenerate && (
+              <button type="button" className="icon-btn" onClick={onRegenerate} title="Run this prompt again">
+                <Icon name="refresh" size={14} /> <span>retry</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ── team panel ───────────────────────────────────────── */
+
+export function TeamPanel({ bots }: { bots: Bot[] }) {
+  const [prompt, setPrompt] = useState("");
+  const [strategy, setStrategy] = useState<"parallel" | "team">("team");
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState<SubResult[]>([]);
+  const [final, setFinal] = useState("");
+  const [err, setErr] = useState("");
+  const enabled = bots.filter((b) => b.enabled !== false);
+
+  async function go(e: React.FormEvent) {
+    e.preventDefault();
+    if (!prompt.trim() || busy) return;
+    setBusy(true);
+    setErr("");
+    setResults([]);
+    setFinal("");
+    try {
+      const r = await api("/api/team/run", { method: "POST", body: JSON.stringify({ prompt, strategy }) });
+      setResults(r.results || []);
+      setFinal(r.final || "");
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <form className="card" onSubmit={go}>
+        <h3><Icon name="users" size={17} /> run the team</h3>
+        <div className="desc">{enabled.length} bot{enabled.length === 1 ? "" : "s"} enabled. they all work at once.</div>
+        <textarea className="inp" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="e.g. look at my repo, find the bugs, and draft a release email" />
+        <div className="rowflex" style={{ marginTop: 12 }}>
+          <label className={`chk ${strategy === "team" ? "on" : ""}`}><input type="radio" checked={strategy === "team"} onChange={() => setStrategy("team")} /> split + merge (planner assigns bots)</label>
+          <label className={`chk ${strategy === "parallel" ? "on" : ""}`}><input type="radio" checked={strategy === "parallel"} onChange={() => setStrategy("parallel")} /> everyone answers the same prompt</label>
+          <button className="btn pri" style={{ marginLeft: "auto" }} disabled={busy || !prompt.trim() || !enabled.length}>
+            {busy ? "working…" : "run team"} {!busy && <Icon name="arrowRight" size={15} />}
+          </button>
+        </div>
+      </form>
+      {err && <div className="card"><span className="err"><Icon name="alert" size={14} /> {err}</span></div>}
+      {busy && <div className="card"><span className="thinking"><i /><i /><i /></span> <span className="dim thinking-txt">the team is working…</span></div>}
+      {final && (
+        <div className="card">
+          <h3><Icon name="layers" size={17} /> merged answer</h3>
+          <div className="bub"><Markdown text={final} /></div>
+        </div>
+      )}
+      {results.map((r, i) => (
+        <div className="card" key={i}>
+          <h3>
+            {r.error ? <Icon name="alert" size={16} /> : <BotSigil name={r.name} size={22} />}
+            {r.name} {r.model && <span className="tag">{r.model.split("/").pop()}</span>}
+          </h3>
+          <div className="bub"><Markdown text={r.reply || ""} /></div>
+          <Images images={r.images} />
+          <Steps steps={r.steps || []} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+/* ── bots panel ───────────────────────────────────────── */
