@@ -47,14 +47,16 @@ export function checkPassword(pw: string) {
 export const COOKIE_NAME = COOKIE;
 
 /**
- * For cron / webhooks. Accepted forms of CRON_SECRET:
- *   Authorization: Bearer <secret>   (Vercel Cron, cron-job.org custom header)
- *   x-cron-secret: <secret>          (any HTTP client)
- *   ?key=<secret>                    (simple URL-only callers)
+ * Gate for the cron endpoint. CRON_SECRET is optional:
+ *   not set  -> open, the caller needs no key
+ *   set      -> the caller must send it, in one of these forms:
+ *     Authorization: Bearer <secret>   (Vercel Cron, cron-job.org custom header)
+ *     x-cron-secret: <secret>          (any HTTP client)
+ *     ?key=<secret>                    (simple URL-only callers)
  */
 export function checkCron(req: Request) {
   const s = process.env.CRON_SECRET;
-  if (!s) return false;
+  if (!s) return true;
   const h = req.headers.get("authorization") || "";
   const got = h.toLowerCase().startsWith("bearer ")
     ? h.slice(7).trim()

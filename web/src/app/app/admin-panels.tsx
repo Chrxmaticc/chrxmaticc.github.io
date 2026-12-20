@@ -315,7 +315,7 @@ export function ActivityPanel() {
         {(data.tasks || []).length > 0 && (
           <div className="card">
             <h3><Icon name="layers" size={17} /> bot hand-offs</h3>
-            <div className="desc">One bot asked another to do something. If CRON_SECRET + a Postgres db are set, an outside cron such as cron-job.org can run these every 15 min. Vercel Cron alone runs once a day on the free plan. Without a db they run on the next cron in the same instance only.</div>
+            <div className="desc">One bot asked another to do something. With a Postgres db, an outside cron such as cron-job.org can run these every 15 min, with no key. Set CRON_SECRET on Vercel if you want the cron URL to ask for a key. Without a db they run on the next cron in the same instance only.</div>
             <div className="list">
               {data.tasks.map((t: any) => (
                 <div className="item approval-item" key={t.id}>

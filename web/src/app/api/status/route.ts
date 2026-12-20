@@ -21,7 +21,7 @@ export async function GET() {
       emailSend: Boolean(process.env.RESEND_API_KEY),
       emailInbound: Boolean(process.env.EMAIL_INBOUND_ADDRESS),
       database: Boolean(process.env.DATABASE_URL),
-      cron: Boolean(process.env.CRON_SECRET),
+      cron: true,
     },
   };
   if (!authed) return ok(base);
