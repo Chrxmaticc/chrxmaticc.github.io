@@ -5,6 +5,7 @@ import Link from "next/link";
 import { MODE_LIST, MODEL_LIST } from "@/lib/personality";
 import { BotSigil, ChromedMark, Icon, type IconName } from "../icons";
 import {
+  DEFAULT_APPEARANCE,
   SLASH,
   STRATEGY_OPTIONS,
   TOOL_LABELS,
@@ -25,9 +26,9 @@ import {
   EmailPanel,
   GithubPanel,
   MemoryPanel,
-  SettingsPanel,
   StatusStrip,
 } from "./admin-panels";
+import { AppsPanel, SettingsPanel2 } from "./settings-extra";
 
 export default function AppPage() {
   const [status, setStatus] = useState<any>(null);
@@ -35,6 +36,7 @@ export default function AppPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
+  const [accessKey, setAccessKey] = useState("");
   const [loginErr, setLoginErr] = useState("");
   const [tab, setTab] = useState<Tab>("chat");
   const [sideOpen, setSideOpen] = useState(false);
@@ -120,6 +122,20 @@ export default function AppPage() {
     toastTimer.current = setTimeout(() => setToast(""), 2800);
   }, []);
 
+  // Read ?tab= and the Spotify login result once, then clean the URL.
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const t = sp.get("tab");
+    const tabs: Tab[] = ["chat", "team", "bots", "approvals", "activity", "github", "email", "apps", "memory", "settings"];
+    if (t && tabs.includes(t as Tab)) setTab(t as Tab);
+    const s = sp.get("spotify");
+    if (s === "connected") notify("Spotify connected");
+    else if (s === "denied") notify("Spotify connection was cancelled");
+    else if (s === "not_setup") notify("Spotify is not set up on the server yet");
+    else if (s === "error") notify("Spotify connection failed — try again");
+    if (t || s) window.history.replaceState({}, "", "/app");
+  }, [notify]);
+
   useEffect(() => {
     const el = taRef.current;
     if (!el) return;
@@ -181,9 +197,10 @@ export default function AppPage() {
     try {
       await api("/api/login", {
         method: "POST",
-        body: JSON.stringify({ action: authMode, email, password, name }),
+        body: JSON.stringify({ action: authMode, email, password, name, ...(authMode === "signup" ? { key: accessKey } : {}) }),
       });
       setPassword("");
+      setAccessKey("");
       const s = await refreshStatus();
       if (s && !s.locked) {
         refreshBots();
@@ -313,16 +330,16 @@ export default function AppPage() {
         });
         setMessages((m) => [
           ...m.slice(0, -1),
-          { kind: "bot", text: r.reply, botName: r.bot?.name || bot.name, model: r.model, steps: r.steps, images: r.images },
+          { kind: "bot", text: r.reply, botName: r.bot?.name || bot.name, botId: r.bot?.id || bot.id, prompt: opts.wire, model: r.model, steps: r.steps, images: r.images },
         ]);
       } else {
         const r = await api("/api/team/run", { method: "POST", signal: controller.signal, body: JSON.stringify({ prompt: opts.wire, strategy: strat === "team" ? "team" : "parallel" }) });
         if (strat === "team") {
           const plan: any[] = r.plan || [];
           const results: SubResult[] = (r.results || []).map((x: any) => ({ ...x, task: plan.find((p) => p.botId === x.botId)?.task }));
-          setMessages((m) => [...m.slice(0, -1), { kind: "team", text: r.final, results }]);
+          setMessages((m) => [...m.slice(0, -1), { kind: "team", text: r.final, results, prompt: opts.wire }]);
         } else {
-          setMessages((m) => [...m.slice(0, -1), { kind: "team", text: "", results: r.results || [] }]);
+          setMessages((m) => [...m.slice(0, -1), { kind: "team", text: "", results: r.results || [], prompt: opts.wire }]);
         }
       }
       refreshBots();
@@ -411,6 +428,7 @@ export default function AppPage() {
     else if (cmd === "/search") prompt = `search the web for: ${args}`;
     else if (cmd === "/repo") prompt = `look at my connected github repo and do this: ${args}`;
     else if (cmd === "/terminal") prompt = `run this in the terminal with the run_terminal tool and show me the output:\n${args}`;
+    else if (cmd === "/music") prompt = `use the spotify tool to do this: ${args}`;
     else if (cmd === "/team") nextStrategy = "team";
     else if (cmd === "/parallel") nextStrategy = "parallel";
     setInput("");
@@ -562,11 +580,26 @@ export default function AppPage() {
         <form className="box" onSubmit={login}>
           <ChromedMark size={64} />
           <h1>chromed <span className="tag-beta">BETA</span></h1>
-          <p>{signup ? "make an account to use chromed." : "log in to your account."}</p>
+          <p>{signup ? "make an account with your beta key." : "log in to your account."}</p>
           {signup && (
             <div className="field">
               <input className="inp" value={name} onChange={(e) => setName(e.target.value)} placeholder="name (optional)" autoComplete="name" />
             </div>
+          )}
+          {signup && (
+            <>
+              <div className="field">
+                <input
+                  className="inp mono"
+                  value={accessKey}
+                  onChange={(e) => setAccessKey(e.target.value.toUpperCase())}
+                  placeholder="beta access key (CHRM-XXXX-XXXX-XXXX)"
+                  autoComplete="off"
+                  required
+                />
+              </div>
+              <p style={{ fontSize: 12, color: "var(--dim)", marginBottom: 10 }}>Chromed beta is invite only. Your key starts with CHRM-.</p>
+            </>
           )}
           <div className="field">
             <input className="inp" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email" autoComplete="email" autoFocus required />
@@ -607,6 +640,7 @@ export default function AppPage() {
     { key: "activity", label: "Activity", icon: "activity" },
     { key: "github", label: "GitHub sync", icon: "gitBranch" },
     { key: "email", label: "Email", icon: "mail" },
+    { key: "apps", label: "Apps", icon: "play" },
     { key: "memory", label: "Memory", icon: "brain" },
     { key: "settings", label: "Settings", icon: "sliders" },
   ];
@@ -614,9 +648,10 @@ export default function AppPage() {
   const autoEmail = Boolean(status?.autoApprove?.email);
   const autoRepo = Boolean(status?.autoApprove?.repo);
   const count = messages.length;
+  const look = status?.appearance || DEFAULT_APPEARANCE;
 
   return (
-    <div className="app">
+    <div className="app" data-theme={look.theme || "white"} data-layout={look.layout || "open"}>
       <aside className={`side ${sideOpen ? "open" : ""}`}>
         <Link href="/" className="brand" title="chromed home">
           <ChromedMark size={34} />
@@ -930,8 +965,9 @@ export default function AppPage() {
         {tab === "activity" && <ActivityPanel />}
         {tab === "github" && <GithubPanel refreshStatus={refreshStatus} status={status} onRefresh={refreshBots} />}
         {tab === "email" && <EmailPanel status={status} refreshStatus={refreshStatus} />}
+        {tab === "apps" && <AppsPanel status={status} />}
         {tab === "memory" && <MemoryPanel />}
-        {tab === "settings" && <SettingsPanel status={status} refreshStatus={refreshStatus} />}
+        {tab === "settings" && <SettingsPanel2 status={status} refreshStatus={refreshStatus} />}
       </div>
 
       {showHelp && (

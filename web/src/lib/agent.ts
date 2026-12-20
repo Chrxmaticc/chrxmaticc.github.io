@@ -5,7 +5,8 @@ import { chat, type ChatMsg, type ToolCall } from "./ai";
 import { buildSystemPrompt, type ModeKey, type ModelKey, pickSmartModel } from "./personality";
 import { runTool, toolDefs, DEFAULT_TOOL_NAMES, type ToolCtx } from "./tools";
 import { col, get, insert, list, update, setSetting, getSetting } from "./store";
-import { getAutoApprove } from "./settings";
+import { getAutoApprove, getProfile } from "./settings";
+import { findLearned, getLearning, learningNote } from "./feedback";
 
 export interface BotDoc {
   id: string;
@@ -34,6 +35,8 @@ export interface RunResult {
   model: string;
   provider: string;
   error?: string;
+  /** True when a liked (thumbs up) answer was reused without calling a model. */
+  learned?: boolean;
 }
 
 /** Make sure the account has a bot, so chat never fails with "bot not found". */
@@ -74,13 +77,20 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   if (!bot) throw new Error("bot not found");
   const maxSteps = opts.maxSteps ?? 5;
   const allow = bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES];
-  const [mem, ghSetting, autoApprove] = await Promise.all([
+  const [mem, ghSetting, autoApprove, profile, learning] = await Promise.all([
     getSetting<any>(userId, "memory:owner", null),
     getSetting<any>(userId, "github", null),
     getAutoApprove(userId),
+    getProfile(userId),
+    getLearning(userId),
   ]);
   const facts: string[] = Array.isArray(mem?.facts) ? mem.facts : [];
   const gh = ghSetting;
+  const aiName = profile.aiName || bot.name;
+  const nameLine =
+    `Your name is ${aiName}. Stay in character as Chromed, but this is your name for the team.` +
+    (profile.callUser ? ` Call the user "${profile.callUser}" — that is the name they chose for you to call them.` : "");
+  const learnNote = learningNote(learning);
 
   const system = buildSystemPrompt({
     name: bot.name,
@@ -91,7 +101,9 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     repo: gh?.accessToken && bot.repo ? [bot.repo, bot.branch].filter(Boolean).join(" @") : undefined,
     email: process.env.EMAIL_INBOUND_ADDRESS || undefined,
     extra: [
-      `Your name is ${bot.name}. Stay in character as Chromed, but this is your name for the team.`,
+      nameLine,
+      learnNote,
+      "You can control the user's Spotify with the spotify tool (status, play, pause, next, previous, play_query, search) when it is connected.",
       "When you use a tool, never paste raw JSON to the user. Summarize in your own voice.",
       "If the user asked you to run a command, send email, or change repo files, do it with tools.",
       `Approval settings: email auto-approve is ${autoApprove.email ? "ON (send at once, no approval step)" : "OFF (email waits for the user's OK)"}. Repo changes auto-approve is ${autoApprove.repo ? "ON (commit and open issues at once)" : "OFF (repo changes wait for the user's OK)"}. When a tool returns pending_approval, tell the user it is waiting in the Approvals list. Never claim an action ran when it is only pending.`,
@@ -123,8 +135,18 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   let provider = "";
   let error: string | undefined;
 
+  // A previous thumbs up on the exact same prompt: reuse the liked answer (faster, fewer tokens).
+  const learnedHit = !opts.modeOverride && !opts.modelOverride ? findLearned(learning, userText, bot.id) : null;
+  let usedLearned = false;
+  if (learnedHit) {
+    reply = learnedHit.reply;
+    model = "learned";
+    provider = "feedback";
+    usedLearned = true;
+  }
+
   try {
-    for (let i = 0; i <= maxSteps; i++) {
+    for (let i = 0; !usedLearned && i <= maxSteps; i++) {
       const lastTry = i === maxSteps;
       // On the last step, stop offering tools so the model has to answer in text.
       const r = await chat(modelKey, messages, {
@@ -177,5 +199,5 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     await insert(col(userId, "activity"), { bot: bot.name, kind: "chat", text: userText.slice(0, 120), meta: { model, provider, error: error || null } });
   }
 
-  return { bot, reply, steps, images, model, provider, error };
+  return { bot, reply, steps, images, model, provider, error, learned: usedLearned };
 }

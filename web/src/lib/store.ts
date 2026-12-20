@@ -137,6 +137,26 @@ export async function findBy(collection: string, key: string, value: any): Promi
   return rows.filter((r) => r[key] === value);
 }
 
+/** Delete every per-account collection for a user (used when an admin deletes an account). */
+export async function removeUserData(userId: string): Promise<void> {
+  const prefix = `u:${userId}:`;
+  const p = await pool();
+  if (p) {
+    await ensureSchema();
+    await p.query(`DELETE FROM kv WHERE collection LIKE $1`, [`${prefix}%`]);
+    return;
+  }
+  try {
+    for (const f of fs.readdirSync(TMP)) {
+      if (f.startsWith(prefix) && f.endsWith(".json")) {
+        try {
+          fs.unlinkSync(path.join(TMP, f));
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
 /** Per-account key/value settings (GitHub token, active bot, memory, auto-approve). */
 export async function getSetting<K = Row>(userId: string, key: string, fallback: K): Promise<K> {
   const r = await get(col(userId, "settings"), key);

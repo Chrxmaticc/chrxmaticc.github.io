@@ -1,7 +1,9 @@
 import { ok } from "@/lib/api";
 import { currentUser } from "@/lib/auth";
 import { getSetting } from "@/lib/store";
-import { getAutoApprove } from "@/lib/settings";
+import { getAppearance, getAutoApprove, getProfile } from "@/lib/settings";
+import { adminEnabled } from "@/lib/admin";
+import { spotifyConfigured } from "@/lib/spotify";
 import { isFineGrainedPat } from "@/lib/github";
 
 export const dynamic = "force-dynamic";
@@ -23,16 +25,22 @@ export async function GET() {
       emailInbound: Boolean(process.env.EMAIL_INBOUND_ADDRESS),
       database: Boolean(process.env.DATABASE_URL),
       cron: true,
+      spotify: spotifyConfigured(),
+      admin: adminEnabled(),
     },
   };
   if (!user) return ok(base);
-  const [gh, autoApprove] = await Promise.all([
+  const [gh, autoApprove, profile, appearance] = await Promise.all([
     getSetting<{ login?: string; avatar?: string; kind?: string } | null>(user.id, "github", null),
     getAutoApprove(user.id),
+    getProfile(user.id),
+    getAppearance(user.id),
   ]);
   return ok({
     ...base,
     github: gh && gh.kind === "pat" ? { login: gh.login, avatar: gh.avatar, kind: gh.kind } : null,
     autoApprove,
+    profile,
+    appearance,
   });
 }

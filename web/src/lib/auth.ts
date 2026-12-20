@@ -5,7 +5,8 @@
 
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
-import { findBy, get, insert } from "./store";
+import { findBy, get, insert, remove } from "./store";
+import { KEY_PREFIX, getKey, keyProblem, normalizeKey, redeemKey } from "./keys";
 
 const COOKIE = "chromed_session";
 const SESSION_DAYS = 30;
@@ -20,6 +21,8 @@ interface UserDoc extends UserPublic {
   salt: string;
   hash: string;
   createdAt?: number;
+  disabled?: boolean;
+  keyUsed?: string;
 }
 
 export class AuthError extends Error {
@@ -89,7 +92,7 @@ export async function currentUser(): Promise<UserPublic | null> {
   const uid = checkToken(c.get(COOKIE)?.value);
   if (!uid) return null;
   const u = (await get("users", uid)) as UserDoc | null;
-  if (!u) return null;
+  if (!u || u.disabled) return null;
   return publicUser(u);
 }
 
@@ -97,7 +100,14 @@ export async function isAuthed() {
   return Boolean(await currentUser());
 }
 
-export async function signUp(input: { email?: string; password?: string; name?: string }): Promise<UserPublic> {
+export async function signUp(input: { email?: string; password?: string; name?: string; key?: string }): Promise<UserPublic> {
+  // Beta is invite only: every sign up needs a CHRM- access key that is still usable.
+  const keyRaw = normalizeKey(input.key);
+  if (!keyRaw) throw new AuthError("enter your beta access key", 403);
+  if (!keyRaw.startsWith(KEY_PREFIX)) throw new AuthError("access keys start with CHRM-", 403);
+  const keyDoc = await getKey(keyRaw);
+  const keyErr = keyProblem(keyDoc, keyRaw);
+  if (keyErr) throw new AuthError(keyErr, 403);
   const email = normalizeEmail(input.email);
   const password = String(input.password || "");
   const name = String(input.name || "").trim().slice(0, 40) || email.split("@")[0];
@@ -107,7 +117,13 @@ export async function signUp(input: { email?: string; password?: string; name?: 
   const existing = await findBy("users", "email", email);
   if (existing.length) throw new AuthError("that email already has an account — log in instead", 409);
   const salt = crypto.randomBytes(16).toString("hex");
-  const doc = await insert("users", { email, name, salt, hash: hashPassword(password, salt) });
+  const doc = await insert("users", { email, name, salt, hash: hashPassword(password, salt), keyUsed: keyRaw });
+  const redeemed = await redeemKey(keyRaw, { id: String(doc.id), email });
+  if (redeemed.error) {
+    // Key was taken while this sign up was in flight. Roll the account back.
+    await remove("users", String(doc.id));
+    throw new AuthError(redeemed.error, 403);
+  }
   return publicUser(doc as UserDoc);
 }
 
@@ -123,6 +139,7 @@ export async function signIn(input: { email?: string; password?: string }): Prom
   if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
     throw new AuthError("wrong email or password", 401);
   }
+  if (u.disabled) throw new AuthError("this account was disabled by an admin", 403);
   return publicUser(u);
 }
 

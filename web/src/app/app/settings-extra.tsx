@@ -1,0 +1,445 @@
+"use client";
+
+// Extra settings (names, appearance, invite keys) and the Apps panel.
+// Kept in a small file so the main panels stay easy to read.
+
+import React, { useEffect, useState } from "react";
+import { Icon } from "../icons";
+import {
+  api,
+  copyToClipboard,
+  DEFAULT_APPEARANCE,
+  LAYOUT_OPTIONS,
+  THEME_OPTIONS,
+  type Appearance,
+  type Profile,
+} from "./shared";
+import { StatusStrip, Switch } from "./admin-panels";
+
+/* ── settings: names, appearance, invite keys + existing auto-approve ── */
+
+export function SettingsPanel2({ status, refreshStatus }: { status: any; refreshStatus: () => Promise<any> }) {
+  const [auto, setAuto] = useState<{ email: boolean; repo: boolean }>({
+    email: Boolean(status?.autoApprove?.email),
+    repo: Boolean(status?.autoApprove?.repo),
+  });
+  const [saving, setSaving] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [names, setNames] = useState<Profile>({
+    callUser: status?.profile?.callUser || "",
+    aiName: status?.profile?.aiName || "",
+  });
+  const [appearance, setAppearance] = useState<Appearance>({ ...DEFAULT_APPEARANCE, ...(status?.appearance || {}) });
+  const [savingNames, setSavingNames] = useState(false);
+  const [savingLook, setSavingLook] = useState(false);
+  const [keys, setKeys] = useState<any[]>([]);
+  const [keyMax, setKeyMax] = useState(5);
+  const [keyMode, setKeyMode] = useState<"random" | "custom">("random");
+  const [customKey, setCustomKey] = useState("");
+  const [keyLabel, setKeyLabel] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyMsg, setKeyMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [newKey, setNewKey] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    api("/api/settings")
+      .then((d) => {
+        if (!alive) return;
+        if (d.autoApprove) setAuto({ email: Boolean(d.autoApprove.email), repo: Boolean(d.autoApprove.repo) });
+        if (d.profile) setNames({ callUser: d.profile.callUser || "", aiName: d.profile.aiName || "" });
+        if (d.appearance) setAppearance({ ...DEFAULT_APPEARANCE, ...d.appearance });
+      })
+      .catch(() => {});
+    api("/api/keys")
+      .then((d) => {
+        if (!alive) return;
+        setKeys(d.keys || []);
+        setKeyMax(Number(d.max) || 5);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function toggle(key: "email" | "repo", value: boolean) {
+    const prev = auto;
+    const next = { ...auto, [key]: value };
+    setAuto(next);
+    setSaving(key);
+    setMsg(null);
+    try {
+      const d = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ autoApprove: { [key]: value } }) });
+      const a = d.autoApprove || next;
+      setAuto({ email: Boolean(a.email), repo: Boolean(a.repo) });
+      setMsg({ ok: true, text: key === "email" ? `email auto-approve is now ${value ? "on" : "off"}` : `repo auto-approve is now ${value ? "on" : "off"}` });
+      await refreshStatus();
+    } catch (e: any) {
+      setAuto(prev);
+      setMsg({ ok: false, text: e.message || "could not save" });
+    } finally {
+      setSaving("");
+    }
+  }
+
+  async function saveNames(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingNames(true);
+    setMsg(null);
+    try {
+      const d = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ profile: names }) });
+      if (d.profile) setNames({ callUser: d.profile.callUser || "", aiName: d.profile.aiName || "" });
+      setMsg({ ok: true, text: "names saved" });
+      await refreshStatus();
+    } catch (e: any) {
+      setMsg({ ok: false, text: e.message || "could not save" });
+    } finally {
+      setSavingNames(false);
+    }
+  }
+
+  async function applyLook(patch: Partial<Appearance>) {
+    const prev = appearance;
+    setAppearance({ ...appearance, ...patch });
+    setSavingLook(true);
+    setMsg(null);
+    try {
+      const d = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ appearance: patch }) });
+      if (d.appearance) setAppearance({ ...DEFAULT_APPEARANCE, ...d.appearance });
+      await refreshStatus();
+    } catch (e: any) {
+      setAppearance(prev);
+      setMsg({ ok: false, text: e.message || "could not save" });
+    } finally {
+      setSavingLook(false);
+    }
+  }
+
+  async function makeKey(e: React.FormEvent) {
+    e.preventDefault();
+    if (keyBusy) return;
+    setKeyBusy(true);
+    setKeyMsg(null);
+    setNewKey("");
+    try {
+      const d = await api("/api/keys", {
+        method: "POST",
+        body: JSON.stringify({ mode: keyMode, custom: keyMode === "custom" ? customKey : "", label: keyLabel }),
+      });
+      setKeys((k) => [d.key, ...k]);
+      setNewKey(d.key.key);
+      setCustomKey("");
+      setKeyLabel("");
+      setKeyMsg({ ok: true, text: "key made. copy it and send it to your friend." });
+    } catch (e: any) {
+      setKeyMsg({ ok: false, text: e.message || "could not make the key" });
+    } finally {
+      setKeyBusy(false);
+    }
+  }
+
+  async function deleteKey(key: string) {
+    if (!confirm(`delete ${key}?`)) return;
+    try {
+      await api("/api/keys", { method: "DELETE", body: JSON.stringify({ key }) });
+      setKeys((k) => k.filter((x) => x.key !== key));
+      if (newKey === key) setNewKey("");
+    } catch (e: any) {
+      setKeyMsg({ ok: false, text: e.message || "could not delete the key" });
+    }
+  }
+
+  const autoCount = (auto.email ? 1 : 0) + (auto.repo ? 1 : 0);
+
+  return (
+    <div className="page">
+      <div className="page-inner">
+        <h2>Settings</h2>
+        <p className="lead">Choose your names, how chromed looks, and what your bots can do alone. Invite keys for friends live here too.</p>
+
+        <div className="card settings-card">
+          <h3><Icon name="shield" size={17} /> auto-approve actions</h3>
+          <div className="desc">When a switch is on, that action runs at once with no approval step. When it is off, the action waits in Approvals. {autoCount === 2 ? "Right now every gated action is fully automatic." : autoCount === 1 ? "One action is automatic, the other asks first." : "Right now every gated action asks you first."}</div>
+
+          <div className="setting-row">
+            <span className="setting-ico"><Icon name="mail" size={18} /></span>
+            <div className="setting-main">
+              <b>email sends</b>
+              <p>When on, a bot&apos;s <span className="mono">send_email</span> tool sends through Resend right away. When off, the draft waits for your OK. {status?.features?.emailSend ? "" : "Resend is not set up yet, so email cannot send either way."}</p>
+            </div>
+            <div className="setting-side">
+              <span className={`state-tag ${auto.email ? "on" : ""}`}>{auto.email ? "auto" : "ask first"}</span>
+              <Switch checked={auto.email} onChange={(v) => toggle("email", v)} disabled={saving === "email"} label="Auto-approve email sends" />
+            </div>
+          </div>
+
+          <div className="setting-row">
+            <span className="setting-ico"><Icon name="gitBranch" size={18} /></span>
+            <div className="setting-main">
+              <b>repo changes</b>
+              <p>When on, bots commit files and open issues on your connected GitHub repo at once. When off, every commit and issue lands in Approvals first.</p>
+            </div>
+            <div className="setting-side">
+              <span className={`state-tag ${auto.repo ? "on" : ""}`}>{auto.repo ? "auto" : "ask first"}</span>
+              <Switch checked={auto.repo} onChange={(v) => toggle("repo", v)} disabled={saving === "repo"} label="Auto-approve repo changes" />
+            </div>
+          </div>
+
+          {msg && <div className={`setting-msg ${msg.ok ? "" : "err"}`}><Icon name={msg.ok ? "check" : "alert"} size={14} /> {msg.text}</div>}
+        </div>
+
+        <form className="card" onSubmit={saveNames}>
+          <h3><Icon name="users" size={17} /> names</h3>
+          <div className="desc">Choose what the AI calls you, and what you call the AI. Bots use these names in every chat.</div>
+          <div className="grid2">
+            <div className="field">
+              <label>what the AI calls you</label>
+              <input className="inp" value={names.callUser} onChange={(e) => setNames((n) => ({ ...n, callUser: e.target.value }))} placeholder="e.g. boss" maxLength={40} />
+            </div>
+            <div className="field">
+              <label>what you call the AI</label>
+              <input className="inp" value={names.aiName} onChange={(e) => setNames((n) => ({ ...n, aiName: e.target.value }))} placeholder="e.g. Chromed" maxLength={40} />
+            </div>
+          </div>
+          <div className="rowflex end">
+            <button className="btn pri sm" disabled={savingNames}>{savingNames ? "saving…" : "save names"}</button>
+          </div>
+        </form>
+
+        <div className="card">
+          <h3><Icon name="sparkles" size={17} /> appearance</h3>
+          <div className="desc">Pick a color for the bot and the app, and choose an open or compact layout. Changes apply right away.</div>
+          <div className="setting-main" style={{ marginBottom: 6 }}><b>bot color</b></div>
+          <div className="theme-grid">
+            {THEME_OPTIONS.map((t) => (
+              <button
+                type="button"
+                key={t.value}
+                className={`theme-sw ${appearance.theme === t.value ? "on" : ""}`}
+                onClick={() => applyLook({ theme: t.value })}
+                disabled={savingLook}
+                aria-pressed={appearance.theme === t.value}
+              >
+                <span className="theme-dot" style={{ background: t.swatch }} />
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div className="setting-main" style={{ margin: "14px 0 6px" }}><b>layout</b></div>
+          <div className="layout-grid">
+            {LAYOUT_OPTIONS.map((l) => (
+              <button
+                type="button"
+                key={l.value}
+                className={`layout-opt ${appearance.layout === l.value ? "on" : ""}`}
+                onClick={() => applyLook({ layout: l.value })}
+                disabled={savingLook}
+                aria-pressed={appearance.layout === l.value}
+              >
+                <b>{l.label}</b>
+                <small>{l.blurb}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="card">
+          <h3><Icon name="key" size={17} /> invite keys <span className="tag">{keys.length}/{keyMax}</span></h3>
+          <div className="desc">Chromed beta is invite only. Make a key for a friend: random, or custom like <span className="mono">CHRM-HEY-ACTIVATE-THIS</span>. Every key must start with <span className="mono">CHRM-</span> to work. Each key works for one account.</div>
+          <form onSubmit={makeKey}>
+            <div className="rowflex" style={{ marginBottom: 10 }}>
+              <button type="button" className={`chk ${keyMode === "random" ? "on" : ""}`} onClick={() => setKeyMode("random")}><Icon name="refresh" size={13} /> random key</button>
+              <button type="button" className={`chk ${keyMode === "custom" ? "on" : ""}`} onClick={() => setKeyMode("custom")}><Icon name="edit" size={13} /> custom key</button>
+            </div>
+            {keyMode === "custom" && (
+              <div className="field">
+                <label>custom key (CHRM- is added if you leave it out)</label>
+                <input className="inp mono" value={customKey} onChange={(e) => setCustomKey(e.target.value.toUpperCase())} placeholder="CHRM-HEY-ACTIVATE-THIS" maxLength={64} />
+              </div>
+            )}
+            <div className="grid2">
+              <div className="field">
+                <label>note (optional)</label>
+                <input className="inp" value={keyLabel} onChange={(e) => setKeyLabel(e.target.value)} placeholder="who is it for?" maxLength={60} />
+              </div>
+              <div className="field" style={{ justifyContent: "flex-end" }}>
+                <button className="btn pri" disabled={keyBusy || keys.length >= keyMax || (keyMode === "custom" && !customKey.trim())}>
+                  <Icon name="key" size={15} /> {keyBusy ? "making…" : "make key"}
+                </button>
+              </div>
+            </div>
+          </form>
+          {newKey && (
+            <div className="item" style={{ marginBottom: 10 }}>
+              <span className="appr-ico"><Icon name="key" size={16} /></span>
+              <div className="grow"><b className="key-code">{newKey}</b><small>new key. copy it and send it to your friend.</small></div>
+              <button type="button" className="btn sm" onClick={() => copyToClipboard(newKey)}><Icon name="copy" size={13} /> copy</button>
+            </div>
+          )}
+          {keyMsg && <div className={`setting-msg ${keyMsg.ok ? "" : "err"}`} style={{ marginBottom: 8 }}><Icon name={keyMsg.ok ? "check" : "alert"} size={14} /> {keyMsg.text}</div>}
+          {keys.length === 0 ? (
+            <div className="empty">you have not made any invite keys yet.</div>
+          ) : (
+            <div className="list">
+              {keys.map((k) => (
+                <div className="item" key={k.key}>
+                  <span className="appr-ico"><Icon name="key" size={16} /></span>
+                  <div className="grow">
+                    <b className="key-code">{k.key}</b>
+                    <small>
+                      {k.uses > 0 ? (k.usedByEmail ? `used by ${k.usedByEmail}` : "used") : "unused"}{k.label ? ` · ${k.label}` : ""}
+                    </small>
+                  </div>
+                  <button type="button" className="btn sm" onClick={() => copyToClipboard(k.key)} title="Copy key" aria-label={`copy ${k.key}`}><Icon name="copy" size={13} /></button>
+                  {!(k.uses > 0) && (
+                    <button type="button" className="btn sm danger icon-only" onClick={() => deleteKey(k.key)} title="Delete key" aria-label={`delete ${k.key}`}><Icon name="trash" size={13} /></button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <h3><Icon name="command" size={17} /> keyboard and chatbox</h3>
+          <div className="keys-grid">
+            <div><span><kbd>enter</kbd></span><small>send the prompt</small></div>
+            <div><span><kbd>shift</kbd> + <kbd>enter</kbd></span><small>new line</small></div>
+            <div><span><kbd>ctrl</kbd> + <kbd>k</kbd></span><small>focus the chatbox</small></div>
+            <div><span><kbd>/</kbd></span><small>slash commands (when not typing)</small></div>
+            <div><span><kbd>@</kbd></span><small>mention a bot and switch to it</small></div>
+            <div><span><kbd>tab</kbd></span><small>take the first palette pick</small></div>
+            <div><span><kbd>esc</kbd></span><small>close a menu, or stop generating</small></div>
+            <div><span>drop files</span><small>attach up to 4 text or code files</small></div>
+          </div>
+        </div>
+
+        <StatusStrip status={status} />
+      </div>
+    </div>
+  );
+}
+
+/* ── apps ─────────────────────────────────────────────── */
+
+export function AppsPanel({ status }: { status: any }) {
+  const [info, setInfo] = useState<any>(null);
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  const [q, setQ] = useState("");
+
+  const load = React.useCallback(async () => {
+    try {
+      const d = await api("/api/apps/spotify");
+      setInfo(d);
+      setErr("");
+    } catch (e: any) {
+      setErr(e.message || "could not load apps");
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 8000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  async function act(action: string) {
+    if (busy) return;
+    setBusy(action);
+    setErr("");
+    setMsg("");
+    try {
+      if (action === "disconnect") {
+        await api("/api/apps/spotify", { method: "DELETE" });
+        setMsg("Spotify disconnected.");
+        await load();
+        return;
+      }
+      const d = await api("/api/apps/spotify", {
+        method: "POST",
+        body: JSON.stringify({ action, query: action === "play_query" ? q : undefined }),
+      });
+      if (d.error) setErr(d.error);
+      else if (d.message) setMsg(d.message);
+      if (action === "play_query" && !d.error) setQ("");
+      await load();
+    } catch (e: any) {
+      setErr(e.message || "spotify action failed");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const configured = Boolean(info?.configured);
+  const connected = Boolean(info?.connected);
+  const pb = info?.playback;
+
+  return (
+    <div className="page">
+      <div className="page-inner">
+        <h2>Apps</h2>
+        <p className="lead">Connect apps so chromed can control them for you. Spotify is here now: ask a bot to play, pause or skip a song, or use the buttons below.</p>
+
+        <div className="card">
+          <h3><Icon name="play" size={17} /> Spotify {connected && <span className="state-tag on">connected</span>}</h3>
+          {!info && !err && <div className="desc">loading…</div>}
+          {info && !configured && (
+            <div className="desc" style={{ marginBottom: 0 }}>
+              Spotify is not set up on this server yet. In the Spotify Developer Dashboard make an app, add this redirect URL: <span className="mono">{info.redirectUri || "https://your-site.vercel.app/api/apps/spotify/callback"}</span>, then add <span className="mono">SPOTIFY_CLIENT_ID</span> and <span className="mono">SPOTIFY_CLIENT_SECRET</span> on Vercel, and set <span className="mono">APP_URL</span> to your site URL.
+            </div>
+          )}
+          {info && configured && !connected && (
+            <>
+              <div className="desc">Connect your Spotify account. Bots can then play, pause, skip and search songs when you ask. Playback control needs Spotify Premium.</div>
+              <a className="btn pri" href="/api/apps/spotify/start"><Icon name="play" size={15} /> connect Spotify</a>
+            </>
+          )}
+          {info && configured && connected && (
+            <>
+              <div className="player">
+                {pb?.image ? (
+                  <img src={pb.image} alt="" className="player-art" />
+                ) : (
+                  <div className="player-art ph"><Icon name="play" size={22} /></div>
+                )}
+                <div className="grow">
+                  <b>{pb ? pb.track : "nothing playing right now"}</b>
+                  <small>
+                    {pb
+                      ? [pb.artists, pb.album].filter(Boolean).join(" · ")
+                      : `connected as ${info.userName || "Spotify user"}. start a song on any Spotify device, then press play.`}
+                  </small>
+                  {pb?.device ? <small>device: {pb.device}{pb.isPlaying ? "" : " · paused"}</small> : null}
+                </div>
+              </div>
+              <div className="rowflex" style={{ marginTop: 12 }}>
+                <button type="button" className="btn sm icon-only" onClick={() => act("previous")} disabled={Boolean(busy)} title="Previous track" aria-label="Previous track"><Icon name="back" size={15} /></button>
+                <button type="button" className="btn pri sm icon-only" onClick={() => act(pb?.isPlaying ? "pause" : "play")} disabled={Boolean(busy)} title={pb?.isPlaying ? "Pause" : "Play"} aria-label={pb?.isPlaying ? "Pause" : "Play"}><Icon name={pb?.isPlaying ? "pause" : "play"} size={15} /></button>
+                <button type="button" className="btn sm icon-only" onClick={() => act("next")} disabled={Boolean(busy)} title="Next track" aria-label="Next track"><Icon name="skip" size={15} /></button>
+                <button type="button" className="btn sm" onClick={() => act("status")} disabled={Boolean(busy)}><Icon name="refresh" size={14} /> refresh</button>
+                <button type="button" className="btn sm" onClick={() => act("disconnect")} disabled={Boolean(busy)}><Icon name="x" size={14} /> disconnect</button>
+              </div>
+              <form className="rowflex" style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); act("play_query"); }}>
+                <input className="inp" style={{ flex: 1, minWidth: 200 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="search and play a song or artist…" aria-label="Search Spotify" />
+                <button className="btn" disabled={Boolean(busy) || !q.trim()} type="submit"><Icon name="search" size={14} /> play</button>
+              </form>
+            </>
+          )}
+          {info?.error && <p className="err" style={{ marginTop: 10 }}><Icon name="alert" size={13} /> {info.error}</p>}
+          {err && <p className="err" style={{ marginTop: 10 }}><Icon name="alert" size={13} /> {err}</p>}
+          {msg && <p style={{ marginTop: 10, fontSize: 12.5 }}><Icon name="check" size={13} /> {msg}</p>}
+        </div>
+
+        <div className="card">
+          <h3><Icon name="layers" size={17} /> more apps</h3>
+          <div className="desc" style={{ marginBottom: 0 }}>More app connections can plug in here the same way. Spotify is the first one.</div>
+        </div>
+
+        <StatusStrip status={status} />
+      </div>
+    </div>
+  );
+}

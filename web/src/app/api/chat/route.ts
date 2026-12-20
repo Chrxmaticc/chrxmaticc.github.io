@@ -24,7 +24,7 @@ export async function POST(req: Request) {
       modeOverride: (mode || undefined) as any,
       modelOverride: (model || undefined) as any,
     });
-    return ok({ reply: r.reply, steps: r.steps, images: r.images, model: r.model, provider: r.provider, bot: { id: r.bot.id, name: r.bot.name } });
+    return ok({ reply: r.reply, steps: r.steps, images: r.images, model: r.model, provider: r.provider, learned: Boolean(r.learned), bot: { id: r.bot.id, name: r.bot.name } });
   } catch (e: any) {
     const msg = String(e?.message || "chat failed");
     if (msg === "bot not found") return bad("bot not found — make a bot first", 404);

@@ -112,6 +112,122 @@ export function Images({ images }: { images?: string[] }) {
   );
 }
 
+/* Thumbs up trains the AI (it reuses the liked answer and learns the style).
+   Thumbs down asks for a short note about what was wrong. */
+function FeedbackBar({
+  prompt,
+  botId,
+  botName,
+  reply,
+  model,
+}: {
+  prompt?: string;
+  botId?: string;
+  botName?: string;
+  reply: string;
+  model?: string;
+}) {
+  const [sent, setSent] = useState<"up" | "down" | "">("");
+  const [openDown, setOpenDown] = useState(false);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  if (!prompt) return null;
+
+  async function sendUp() {
+    if (busy || sent) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await api("/api/feedback", {
+        method: "POST",
+        body: JSON.stringify({ botId, botName, prompt, reply, rating: "up", model }),
+      });
+      setSent("up");
+      setOpenDown(false);
+    } catch (e: any) {
+      setErr(e.message || "could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function pickDown() {
+    if (sent) return;
+    setOpenDown((o) => !o);
+    setErr("");
+  }
+
+  async function sendDown(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy || sent) return;
+    if (!comment.trim()) {
+      setErr("write what was wrong first");
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    try {
+      await api("/api/feedback", {
+        method: "POST",
+        body: JSON.stringify({ botId, botName, prompt, reply, rating: "down", comment, model }),
+      });
+      setSent("down");
+      setOpenDown(false);
+    } catch (e: any) {
+      setErr(e.message || "could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="feedback">
+      <button
+        type="button"
+        className={`fb-btn ${sent === "up" ? "on" : ""}`}
+        onClick={sendUp}
+        disabled={busy || Boolean(sent)}
+        title="Good answer. This trains the AI."
+        aria-label="Thumbs up"
+        aria-pressed={sent === "up"}
+      >
+        <Icon name="thumbsUp" size={14} /> <span>good</span>
+      </button>
+      <button
+        type="button"
+        className={`fb-btn ${openDown || sent === "down" ? "on" : ""}`}
+        onClick={pickDown}
+        disabled={busy || Boolean(sent)}
+        title="Bad answer. Tell it what went wrong."
+        aria-label="Thumbs down"
+        aria-pressed={sent === "down"}
+      >
+        <Icon name="thumbsDown" size={14} /> <span>bad</span>
+      </button>
+      {sent === "up" && <span className="fb-note">saved. it learns from this and reuses it next time.</span>}
+      {sent === "down" && <span className="fb-note">saved. it will avoid this next time.</span>}
+      {openDown && !sent && (
+        <form className="fb-form" onSubmit={sendDown}>
+          <input
+            className="inp"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="what was wrong? what should it do instead?"
+            autoFocus
+            maxLength={600}
+            aria-label="Feedback for the bad answer"
+          />
+          <button className="btn pri sm" disabled={busy || !comment.trim()} type="submit">
+            {busy ? "saving…" : "send feedback"}
+          </button>
+        </form>
+      )}
+      {err && <span className="fb-err">{err}</span>}
+    </div>
+  );
+}
+
 export function MessageView({
   m,
   elapsed,
@@ -184,6 +300,9 @@ export function MessageView({
                   )}
                 </div>
               )}
+              {m.text && m.prompt && (
+                <FeedbackBar prompt={m.prompt} botName="team" reply={m.text} model={m.model} />
+              )}
               {m.results && m.results.length > 0 && (
                 <div className="sub-bots">
                   {m.results.map((r, i) => (
@@ -245,6 +364,9 @@ export function MessageView({
               </button>
             )}
           </div>
+        )}
+        {!m.pending && !m.error && m.text && m.prompt && (
+          <FeedbackBar prompt={m.prompt} botId={m.botId} botName={m.botName} reply={m.text} model={m.model} />
         )}
       </div>
     </div>

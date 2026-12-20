@@ -8,6 +8,7 @@ import { sendEmail, recentEmail } from "./email";
 import { webSearch, fetchUrl, isBlockedHost } from "./search";
 import { imageUrl } from "./ai";
 import { col, get, insert, update, getSetting, setSetting } from "./store";
+import { spotifyControl, type SpotifyAction } from "./spotify";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -456,6 +457,22 @@ const TOOLS: Tool[] = [
       return { queued: task.id, bot: bot.name };
     },
   },
+  {
+    name: "spotify",
+    description:
+      "Control the user's connected Spotify account. Actions: status (what is playing), play, pause, next, previous, play_query (search and play a song), search. Use this when the user asks to play, pause, skip or change music. If Spotify is not connected, tell the user to connect it in Apps.",
+    parameters: obj(
+      {
+        action: { type: "string", enum: ["status", "play", "pause", "next", "previous", "play_query", "search"] },
+        query: { type: "string", description: "song name or artist to search for (for play_query and search)" },
+      },
+      ["action"]
+    ),
+    async run(args, ctx) {
+      const action = String(args.action || "status") as SpotifyAction;
+      return await spotifyControl(ctx.userId, action, args.query ? String(args.query) : undefined);
+    },
+  },
 ];
 
 export const ALL_TOOL_NAMES = TOOLS.map((t) => t.name);
@@ -469,6 +486,7 @@ export const DEFAULT_TOOL_NAMES = [
   "run_code",
   "calculator",
   "http_request",
+  "spotify",
   "repo_tree",
   "repo_read_file",
   "remember",

@@ -42,7 +42,12 @@ export type IconName =
   | "globe"
   | "file"
   | "layers"
-  | "cpu";
+  | "cpu"
+  | "thumbsUp"
+  | "thumbsDown"
+  | "pause"
+  | "skip"
+  | "back";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
@@ -91,6 +96,11 @@ const PATHS: Record<IconName, React.ReactNode> = {
   file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /></>,
   layers: <><path d="M12 2l10 5-10 5L2 7l10-5z" /><path d="M2 12l10 5 10-5" /><path d="M2 17l10 5 10-5" /></>,
   cpu: <><rect x="5" y="5" width="14" height="14" rx="2" /><rect x="9" y="9" width="6" height="6" /><path d="M9 1v4" /><path d="M15 1v4" /><path d="M9 19v4" /><path d="M15 19v4" /><path d="M1 9h4" /><path d="M1 15h4" /><path d="M19 9h4" /><path d="M19 15h4" /></>,
+  thumbsUp: <><path d="M7 10v12" /><path d="M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88z" /></>,
+  thumbsDown: <><path d="M17 14V2" /><path d="M9 18.12L10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88z" /></>,
+  pause: <><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></>,
+  skip: <><path d="M5 4l10 8-10 8V4z" /><path d="M19 5v14" /></>,
+  back: <><path d="M19 20L9 12l10-8v16z" /><path d="M5 19V5" /></>,
 };
 
 export function Icon({

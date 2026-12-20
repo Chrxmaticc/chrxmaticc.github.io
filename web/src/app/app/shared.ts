@@ -2,8 +2,40 @@
 
 import type { IconName } from "../icons";
 
-export type Tab = "chat" | "team" | "bots" | "approvals" | "activity" | "github" | "email" | "memory" | "settings";
+export type Tab = "chat" | "team" | "bots" | "approvals" | "activity" | "github" | "email" | "apps" | "memory" | "settings";
 export type Strategy = "single" | "parallel" | "team";
+
+export type ThemeKey = "white" | "black" | "mono" | "red" | "blue" | "green" | "purple" | "orange";
+export type LayoutKey = "open" | "compact";
+
+export interface Profile {
+  callUser: string;
+  aiName: string;
+}
+
+export interface Appearance {
+  theme: ThemeKey;
+  layout: LayoutKey;
+}
+
+export const DEFAULT_PROFILE: Profile = { callUser: "", aiName: "" };
+export const DEFAULT_APPEARANCE: Appearance = { theme: "white", layout: "open" };
+
+export const THEME_OPTIONS: { value: ThemeKey; label: string; swatch: string }[] = [
+  { value: "white", label: "White", swatch: "#ffffff" },
+  { value: "black", label: "Black", swatch: "#111111" },
+  { value: "mono", label: "Black & white", swatch: "linear-gradient(135deg,#ffffff 50%,#050505 50%)" },
+  { value: "red", label: "Red", swatch: "#ff5252" },
+  { value: "blue", label: "Blue", swatch: "#5b9bff" },
+  { value: "green", label: "Green", swatch: "#3ddc84" },
+  { value: "purple", label: "Purple", swatch: "#b47cff" },
+  { value: "orange", label: "Orange", swatch: "#ffa040" },
+];
+
+export const LAYOUT_OPTIONS: { value: LayoutKey; label: string; blurb: string }[] = [
+  { value: "open", label: "Open", blurb: "roomier spacing, easy to read" },
+  { value: "compact", label: "Compact", blurb: "tighter spacing, more on screen" },
+];
 
 export interface Bot {
   id: string;
@@ -43,6 +75,9 @@ export interface ChatMsg {
   kind: "user" | "bot" | "team";
   text: string;
   botName?: string;
+  botId?: string;
+  /** The prompt that produced this reply. Needed for thumbs up / down feedback. */
+  prompt?: string;
   model?: string;
   steps?: Step[];
   images?: string[];
@@ -63,8 +98,10 @@ export const FEATURES = [
   { key: "githubPat", label: "GitHub fine-grained PAT (env)" },
   { key: "emailSend", label: "Send email (Resend)" },
   { key: "emailInbound", label: "Read email (inbound)" },
+  { key: "spotify", label: "Spotify app control" },
   { key: "database", label: "Postgres save" },
   { key: "cron", label: "Cron jobs" },
+  { key: "admin", label: "Admin panel (ADMIN_PASSWORD)" },
 ] as const;
 
 export const TOOL_LABELS: Record<string, string> = {
@@ -75,6 +112,7 @@ export const TOOL_LABELS: Record<string, string> = {
   run_terminal: "run terminal commands",
   run_code: "run code (JS)",
   calculator: "calculator",
+  spotify: "Spotify music control",
   repo_tree: "list repo files",
   repo_read_file: "read repo files",
   repo_write_file: "write files + commit",
@@ -86,7 +124,7 @@ export const TOOL_LABELS: Record<string, string> = {
   remember: "remember facts",
   delegate_task: "hand work to another bot",
 };
-export const DEFAULT_TOOLS = ["web_search", "fetch_url", "generate_image", "run_terminal", "run_code", "calculator", "http_request", "repo_tree", "repo_read_file", "remember"];
+export const DEFAULT_TOOLS = ["web_search", "fetch_url", "generate_image", "run_terminal", "run_code", "calculator", "http_request", "spotify", "repo_tree", "repo_read_file", "remember"];
 
 export const STRATEGY_OPTIONS = [
   { value: "single", label: "One bot", blurb: "just the active bot answers" },
@@ -99,6 +137,7 @@ export const SLASH: { cmd: string; hint: string; icon: IconName; usage: string }
   { cmd: "/search", hint: "search the live web", icon: "search", usage: "/search best free model gateways" },
   { cmd: "/repo", hint: "work on your connected GitHub repo", icon: "gitBranch", usage: "/repo fix the typo in readme.md" },
   { cmd: "/terminal", hint: "run shell commands on the server", icon: "terminal", usage: "/terminal ls -la && uname -a" },
+  { cmd: "/music", hint: "control your Spotify (play, pause, skip)", icon: "play", usage: "/music play daft punk" },
   { cmd: "/team", hint: "planner splits the job, bots merge answers", icon: "users", usage: "/team audit my repo and draft a release email" },
   { cmd: "/parallel", hint: "every bot answers at once", icon: "layers", usage: "/parallel roast my latest commit" },
   { cmd: "/mode", hint: "override the mode", icon: "zap", usage: "/mode insane" },

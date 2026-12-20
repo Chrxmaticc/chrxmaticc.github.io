@@ -9,9 +9,9 @@ export async function GET() {
   return ok({ user: await currentUser() });
 }
 
-/** Create an account or log in. Body: { action?: "signup" | "login", email, password, name? } */
+/** Create an account or log in. Body: { action?: "signup" | "login", email, password, name?, key? } */
 export async function POST(req: Request) {
-  const b = await body<{ action?: string; email?: string; password?: string; name?: string }>(req);
+  const b = await body<{ action?: string; email?: string; password?: string; name?: string; key?: string }>(req);
   const action = b.action === "signup" ? "signup" : "login";
   try {
     const user = action === "signup" ? await signUp(b) : await signIn(b);
