@@ -20,8 +20,8 @@ export interface GhToken {
   kind: "pat";
 }
 
-export async function getToken(): Promise<GhToken | null> {
-  const t = await getSetting<GhToken | null>("github", null);
+export async function getToken(userId: string): Promise<GhToken | null> {
+  const t = await getSetting<GhToken | null>(userId, "github", null);
   if (t?.accessToken && t.kind === "pat" && isFineGrainedPat(t.accessToken)) return t;
   const envTok = (process.env.GITHUB_TOKEN || "").trim();
   if (envTok && isFineGrainedPat(envTok)) {
@@ -37,8 +37,8 @@ export async function getToken(): Promise<GhToken | null> {
   return null;
 }
 
-export async function setToken(t: GhToken | null) {
-  await setSetting("github", t);
+export async function setToken(userId: string, t: GhToken | null) {
+  await setSetting(userId, "github", t);
 }
 
 function rejectTokenMessage(tok: string) {
@@ -49,7 +49,7 @@ function rejectTokenMessage(tok: string) {
 }
 
 /** Check a token and save it. Throws a clear error when it is not a fine-grained PAT. */
-export async function savePat(raw: string): Promise<GhToken> {
+export async function savePat(userId: string, raw: string): Promise<GhToken> {
   const tok = String(raw || "").trim();
   if (!tok) throw new Error("paste a fine-grained personal access token");
   if (!isFineGrainedPat(tok)) throw new Error(rejectTokenMessage(tok));
@@ -60,7 +60,7 @@ export async function savePat(raw: string): Promise<GhToken> {
     throw new Error(`github rejected the token: ${e.message}`);
   }
   const t: GhToken = { accessToken: tok, login: user.login, avatar: user.avatar_url, kind: "pat" };
-  await setToken(t);
+  await setToken(userId, t);
   return t;
 }
 

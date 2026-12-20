@@ -29,7 +29,8 @@ const UA =
 
 const KILO_URL = "https://api.kilo.ai/api/gateway/chat/completions";
 const KILO_MODELS_URL = "https://kilo.ai/api/gateway/models";
-const KILO_FALLBACK = ["kilo-auto/free", "stepfun/step-5-preview-free"];
+// Checked against https://kilo.ai/api/gateway/models. Replace a model here when Kilo removes it.
+const KILO_FALLBACK = ["kilo-auto/free", "upstage/solar-mini-4-5-free"];
 
 type KiloCache = { ids: string[]; at: number };
 const g = globalThis as unknown as { __kilo?: KiloCache };

@@ -26,6 +26,7 @@ export interface Bot {
 }
 
 export interface Step { tool: string; args: string; result: string }
+
 export interface SubResult {
   botId?: string;
   name: string;
@@ -69,7 +70,11 @@ export const FEATURES = [
 export const TOOL_LABELS: Record<string, string> = {
   web_search: "web search",
   fetch_url: "read a page",
+  http_request: "HTTP requests",
   generate_image: "make images",
+  run_terminal: "run terminal commands",
+  run_code: "run code (JS)",
+  calculator: "calculator",
   repo_tree: "list repo files",
   repo_read_file: "read repo files",
   repo_write_file: "write files + commit",
@@ -81,7 +86,7 @@ export const TOOL_LABELS: Record<string, string> = {
   remember: "remember facts",
   delegate_task: "hand work to another bot",
 };
-export const DEFAULT_TOOLS = ["web_search", "fetch_url", "repo_tree", "repo_read_file", "remember"];
+export const DEFAULT_TOOLS = ["web_search", "fetch_url", "generate_image", "run_terminal", "run_code", "calculator", "http_request", "repo_tree", "repo_read_file", "remember"];
 
 export const STRATEGY_OPTIONS = [
   { value: "single", label: "One bot", blurb: "just the active bot answers" },
@@ -93,6 +98,7 @@ export const SLASH: { cmd: string; hint: string; icon: IconName; usage: string }
   { cmd: "/image", hint: "make an image from a prompt", icon: "image", usage: "/image a chrome robot in the rain" },
   { cmd: "/search", hint: "search the live web", icon: "search", usage: "/search best free model gateways" },
   { cmd: "/repo", hint: "work on your connected GitHub repo", icon: "gitBranch", usage: "/repo fix the typo in readme.md" },
+  { cmd: "/terminal", hint: "run shell commands on the server", icon: "terminal", usage: "/terminal ls -la && uname -a" },
   { cmd: "/team", hint: "planner splits the job, bots merge answers", icon: "users", usage: "/team audit my repo and draft a release email" },
   { cmd: "/parallel", hint: "every bot answers at once", icon: "layers", usage: "/parallel roast my latest commit" },
   { cmd: "/mode", hint: "override the mode", icon: "zap", usage: "/mode insane" },

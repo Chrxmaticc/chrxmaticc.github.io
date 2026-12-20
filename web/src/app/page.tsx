@@ -39,7 +39,11 @@ const MODES = [
 const TOOLS = [
   "web_search",
   "fetch_url",
+  "http_request",
   "generate_image",
+  "run_terminal",
+  "run_code",
+  "calculator",
   "repo_tree",
   "repo_read_file",
   "repo_write_file",
@@ -55,7 +59,11 @@ const TOOLS = [
 const FAQS = [
   {
     q: "is it really free?",
-    a: "yes. beta means beta. every feature is open to everyone, there are no tiers, no credit counter, and no upgrade button. unlimited messages, unlimited bots.",
+    a: "yes. make a free account with an email and password, then everything is open: no tiers, no credit counter, and no upgrade button. unlimited messages, unlimited bots.",
+  },
+  {
+    q: "can bots run terminal commands?",
+    a: "yes. tick run_terminal on a bot and it can run shell commands in a private temp folder on the server with a 15 second limit. bots can also run JavaScript, do math, and send HTTP requests. server secrets are not passed to the terminal.",
   },
   {
     q: "what is team mode?",
@@ -146,7 +154,7 @@ export default function LandingPage() {
           <div className="land-stats">
             <div><b>10</b><span>unhinged modes</span></div>
             <div><b>06</b><span>bots in parallel</span></div>
-            <div><b>13</b><span>tools on tap</span></div>
+            <div><b>17</b><span>tools on tap</span></div>
             <div><b>00</b><span>tiers. ever.</span></div>
           </div>
         </div>

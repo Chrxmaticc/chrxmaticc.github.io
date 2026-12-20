@@ -3,8 +3,8 @@
 
 import { chat, type ChatMsg, type ToolCall } from "./ai";
 import { buildSystemPrompt, type ModeKey, type ModelKey, pickSmartModel } from "./personality";
-import { runTool, toolDefs, type ToolCtx } from "./tools";
-import { get, insert, update } from "./store";
+import { runTool, toolDefs, DEFAULT_TOOL_NAMES, type ToolCtx } from "./tools";
+import { col, get, insert, list, update, setSetting, getSetting } from "./store";
 import { getAutoApprove } from "./settings";
 
 export interface BotDoc {
@@ -36,20 +36,51 @@ export interface RunResult {
   error?: string;
 }
 
-const EMAIL_SAFE: ToolCall[] = [];
+/** Make sure the account has a bot, so chat never fails with "bot not found". */
+export async function ensureStarterBot(userId: string): Promise<BotDoc> {
+  const bots = col(userId, "bots");
+  const activeId = await getSetting(userId, "activeBot", "");
+  if (activeId) {
+    const active = (await get(bots, activeId)) as BotDoc | null;
+    if (active) return active;
+  }
+  const existing = (await list(bots, 1))[0] as BotDoc | undefined;
+  if (existing) {
+    await setSetting(userId, "activeBot", existing.id);
+    return existing;
+  }
+  const bot = (await insert(bots, {
+    name: "Chromed",
+    mode: "insane",
+    model: "auto",
+    customPrompt: "",
+    repo: "",
+    branch: "",
+    tools: [...DEFAULT_TOOL_NAMES],
+    emailTo: "",
+    schedule: "",
+    instruction: "",
+    enabled: true,
+    history: [],
+  })) as BotDoc;
+  await setSetting(userId, "activeBot", bot.id);
+  return bot;
+}
 
-export async function runBot(botId: string, userText: string, opts: { maxSteps?: number; modeOverride?: ModeKey; modelOverride?: ModelKey; save?: boolean } = {}): Promise<RunResult> {
-  const bot = (await get("bots", botId)) as BotDoc | null;
+export async function runBot(botId: string, userText: string, opts: { userId: string; maxSteps?: number; modeOverride?: ModeKey; modelOverride?: ModelKey; save?: boolean }): Promise<RunResult> {
+  const userId = opts.userId;
+  const bots = col(userId, "bots");
+  const bot = (await get(bots, botId)) as BotDoc | null;
   if (!bot) throw new Error("bot not found");
   const maxSteps = opts.maxSteps ?? 5;
-  const allow = bot.tools?.length ? bot.tools : ["web_search", "fetch_url", "repo_tree", "repo_read_file", "remember"];
+  const allow = bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES];
   const [mem, ghSetting, autoApprove] = await Promise.all([
-    get("settings", "memory:owner"),
-    get("settings", "github"),
-    getAutoApprove(),
+    getSetting<any>(userId, "memory:owner", null),
+    getSetting<any>(userId, "github", null),
+    getAutoApprove(userId),
   ]);
-  const facts = mem?.value?.facts || [];
-  const gh = ghSetting?.value;
+  const facts: string[] = Array.isArray(mem?.facts) ? mem.facts : [];
+  const gh = ghSetting;
 
   const system = buildSystemPrompt({
     name: bot.name,
@@ -62,7 +93,7 @@ export async function runBot(botId: string, userText: string, opts: { maxSteps?:
     extra: [
       `Your name is ${bot.name}. Stay in character as Chromed, but this is your name for the team.`,
       "When you use a tool, never paste raw JSON to the user. Summarize in your own voice.",
-      "If the user asked you to send email or change repo files, do it with tools.",
+      "If the user asked you to run a command, send email, or change repo files, do it with tools.",
       `Approval settings: email auto-approve is ${autoApprove.email ? "ON (send at once, no approval step)" : "OFF (email waits for the user's OK)"}. Repo changes auto-approve is ${autoApprove.repo ? "ON (commit and open issues at once)" : "OFF (repo changes wait for the user's OK)"}. When a tool returns pending_approval, tell the user it is waiting in the Approvals list. Never claim an action ran when it is only pending.`,
       bot.instruction ? `Your standing job: ${bot.instruction}` : "",
     ].filter(Boolean).join("\n"),
@@ -74,7 +105,7 @@ export async function runBot(botId: string, userText: string, opts: { maxSteps?:
     repo: bot.repo,
     branch: bot.branch,
     emailTo: bot.emailTo,
-    userId: "owner",
+    userId,
     allow,
     autoApprove,
   };
@@ -134,7 +165,7 @@ export async function runBot(botId: string, userText: string, opts: { maxSteps?:
       { role: "user" as const, content: userText },
       { role: "assistant" as const, content: reply },
     ].slice(-24);
-    await update("bots", botId, {
+    await update(bots, botId, {
       history: nextHistory,
       lastRun: Date.now(),
       lastReply: reply,
@@ -143,7 +174,7 @@ export async function runBot(botId: string, userText: string, opts: { maxSteps?:
       lastProvider: provider,
       lastError: error || null,
     });
-    await insert("activity", { bot: bot.name, kind: "chat", text: userText.slice(0, 120), meta: { model, provider, error: error || null } });
+    await insert(col(userId, "activity"), { bot: bot.name, kind: "chat", text: userText.slice(0, 120), meta: { model, provider, error: error || null } });
   }
 
   return { bot, reply, steps, images, model, provider, error };

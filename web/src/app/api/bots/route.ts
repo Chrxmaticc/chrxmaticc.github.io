@@ -1,26 +1,29 @@
-import { ok, bad, guard, body } from "@/lib/api";
-import { list, insert, get, update, remove, setSetting, getSetting } from "@/lib/store";
+import { ok, bad, body, requireUser, isResponse } from "@/lib/api";
+import { list, insert, get, update, remove, setSetting, getSetting, col } from "@/lib/store";
 import { ALL_TOOL_NAMES } from "@/lib/tools";
+import { ensureStarterBot } from "@/lib/agent";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const g = await guard();
-  if (g) return g;
+  const a = await requireUser();
+  if (isResponse(a)) return a;
+  const uid = a.userId;
   // Don't ship full chat history to the list.
-  const bots = (await list("bots", 100)).map(({ history, ...rest }) => ({ ...rest, history: undefined }));
-  const activeBot = await getSetting("activeBot", "");
+  const bots = (await list(col(uid, "bots"), 100)).map(({ history, ...rest }) => ({ ...rest, history: undefined }));
+  const activeBot = await getSetting(uid, "activeBot", "");
   return ok({ bots, activeBot, toolNames: ALL_TOOL_NAMES });
 }
 
 export async function POST(req: Request) {
-  const g = await guard();
-  if (g) return g;
+  const a = await requireUser();
+  if (isResponse(a)) return a;
+  const uid = a.userId;
   const b = await body<any>(req);
   const name = String(b.name || "").trim().slice(0, 40);
   if (!name) return bad("give the bot a name");
   const tools = Array.isArray(b.tools) ? b.tools.filter((t: string) => ALL_TOOL_NAMES.includes(t)) : [];
-  const bot = await insert("bots", {
+  const bot = await insert(col(uid, "bots"), {
     name,
     mode: b.mode || "insane",
     model: b.model || "auto",
@@ -34,43 +37,53 @@ export async function POST(req: Request) {
     enabled: b.enabled !== false,
     history: [],
   });
-  if (!(await getSetting("activeBot", ""))) await setSetting("activeBot", bot.id);
+  if (!(await getSetting(uid, "activeBot", ""))) await setSetting(uid, "activeBot", bot.id);
   return ok({ bot: { ...bot, history: undefined } });
 }
 
 export async function PATCH(req: Request) {
-  const g = await guard();
-  if (g) return g;
+  const a = await requireUser();
+  if (isResponse(a)) return a;
+  const uid = a.userId;
   const b = await body<any>(req);
   if (b.activeBot) {
-    if (!(await get("bots", b.activeBot))) return bad("bot not found", 404);
-    await setSetting("activeBot", b.activeBot);
+    if (!(await get(col(uid, "bots"), b.activeBot))) return bad("bot not found", 404);
+    await setSetting(uid, "activeBot", b.activeBot);
     return ok({ activeBot: b.activeBot });
   }
   if (!b.id) return bad("missing bot id");
   if (b.tools) b.tools = b.tools.filter((t: string) => ALL_TOOL_NAMES.includes(t));
   if (b.action === "clearHistory") {
-    const bot = await update("bots", b.id, { history: [], lastReply: "", lastSteps: [] });
+    const bot = await update(col(uid, "bots"), b.id, { history: [], lastReply: "", lastSteps: [] });
     return ok({ bot: bot ? { ...bot, history: undefined } : null });
   }
   const patch: any = {};
   for (const k of ["name", "mode", "model", "customPrompt", "repo", "branch", "tools", "emailTo", "schedule", "instruction", "enabled"]) {
     if (b[k] !== undefined) patch[k] = b[k];
   }
-  const bot = await update("bots", b.id, patch);
+  const bot = await update(col(uid, "bots"), b.id, patch);
   if (!bot) return bad("bot not found", 404);
   return ok({ bot: { ...bot, history: undefined } });
 }
 
 export async function DELETE(req: Request) {
-  const g = await guard();
-  if (g) return g;
+  const a = await requireUser();
+  if (isResponse(a)) return a;
+  const uid = a.userId;
   const { id } = await body<{ id?: string }>(req);
   if (!id) return bad("missing bot id");
-  await remove("bots", id);
-  if ((await getSetting("activeBot", "")) === id) {
-    const next = (await list("bots", 1))[0];
-    await setSetting("activeBot", next?.id || "");
+  await remove(col(uid, "bots"), id);
+  if ((await getSetting(uid, "activeBot", "")) === id) {
+    const next = (await list(col(uid, "bots"), 1))[0];
+    await setSetting(uid, "activeBot", next?.id || "");
   }
   return ok({ ok: true });
+}
+
+/** Make sure the account has at least one bot (used after signup). */
+export async function PUT() {
+  const a = await requireUser();
+  if (isResponse(a)) return a;
+  const bot = await ensureStarterBot(a.userId);
+  return ok({ bot: { ...bot, history: undefined } });
 }

@@ -1,5 +1,5 @@
 import { ok } from "@/lib/api";
-import { gateEnabled, isAuthed } from "@/lib/auth";
+import { currentUser } from "@/lib/auth";
 import { getSetting } from "@/lib/store";
 import { getAutoApprove } from "@/lib/settings";
 import { isFineGrainedPat } from "@/lib/github";
@@ -7,10 +7,11 @@ import { isFineGrainedPat } from "@/lib/github";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const authed = await isAuthed();
+  const user = await currentUser();
   const base = {
     beta: true,
-    locked: gateEnabled() && !authed,
+    locked: !user,
+    user,
     features: {
       kilo: true,
       openrouter: Boolean(process.env.OPENROUTER_API_KEY),
@@ -24,10 +25,10 @@ export async function GET() {
       cron: true,
     },
   };
-  if (!authed) return ok(base);
+  if (!user) return ok(base);
   const [gh, autoApprove] = await Promise.all([
-    getSetting<{ login?: string; avatar?: string; kind?: string } | null>("github", null),
-    getAutoApprove(),
+    getSetting<{ login?: string; avatar?: string; kind?: string } | null>(user.id, "github", null),
+    getAutoApprove(user.id),
   ]);
   return ok({
     ...base,

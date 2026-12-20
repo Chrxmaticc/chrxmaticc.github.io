@@ -31,7 +31,10 @@ import {
 
 export default function AppPage() {
   const [status, setStatus] = useState<any>(null);
-  const [pw, setPw] = useState("");
+  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
   const [loginErr, setLoginErr] = useState("");
   const [tab, setTab] = useState<Tab>("chat");
   const [sideOpen, setSideOpen] = useState(false);
@@ -176,20 +179,26 @@ export default function AppPage() {
     e.preventDefault();
     setLoginErr("");
     try {
-      await api("/api/login", { method: "POST", body: JSON.stringify({ password: pw }) });
-      setPw("");
+      await api("/api/login", {
+        method: "POST",
+        body: JSON.stringify({ action: authMode, email, password, name }),
+      });
+      setPassword("");
       const s = await refreshStatus();
       if (s && !s.locked) {
         refreshBots();
         refreshPending();
       }
     } catch (err: any) {
-      setLoginErr(err.message || "login failed");
+      setLoginErr(err.message || "account request failed");
     }
   }
 
   async function logout() {
     await api("/api/login", { method: "DELETE" }).catch(() => {});
+    clearChatState();
+    setBots([]);
+    setActiveBot("");
     await refreshStatus();
   }
 
@@ -401,6 +410,7 @@ export default function AppPage() {
     if (cmd === "/image") prompt = `generate an image of: ${args}`;
     else if (cmd === "/search") prompt = `search the web for: ${args}`;
     else if (cmd === "/repo") prompt = `look at my connected github repo and do this: ${args}`;
+    else if (cmd === "/terminal") prompt = `run this in the terminal with the run_terminal tool and show me the output:\n${args}`;
     else if (cmd === "/team") nextStrategy = "team";
     else if (cmd === "/parallel") nextStrategy = "parallel";
     setInput("");
@@ -546,17 +556,44 @@ export default function AppPage() {
   }
 
   if (status.locked) {
+    const signup = authMode === "signup";
     return (
       <div className="lock">
         <form className="box" onSubmit={login}>
           <ChromedMark size={64} />
           <h1>chromed <span className="tag-beta">BETA</span></h1>
-          <p>this beta is locked. enter the password.</p>
+          <p>{signup ? "make an account to use chromed." : "log in to your account."}</p>
+          {signup && (
+            <div className="field">
+              <input className="inp" value={name} onChange={(e) => setName(e.target.value)} placeholder="name (optional)" autoComplete="name" />
+            </div>
+          )}
           <div className="field">
-            <input className="inp" type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="beta password" autoFocus />
+            <input className="inp" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email" autoComplete="email" autoFocus required />
+          </div>
+          <div className="field">
+            <input
+              className="inp"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={signup ? "password (8+ characters)" : "password"}
+              autoComplete={signup ? "new-password" : "current-password"}
+              required
+            />
           </div>
           {loginErr && <p className="err" style={{ marginBottom: 10 }}>{loginErr}</p>}
-          <button className="btn pri" style={{ width: "100%", justifyContent: "center" }} type="submit">unlock</button>
+          <button className="btn pri" style={{ width: "100%", justifyContent: "center" }} type="submit">
+            {signup ? "create account" : "log in"}
+          </button>
+          <button
+            type="button"
+            className="lock-back"
+            style={{ background: "none", border: 0, display: "block", width: "100%", textAlign: "center", marginTop: 12 }}
+            onClick={() => { setAuthMode(signup ? "login" : "signup"); setLoginErr(""); }}
+          >
+            {signup ? "already have an account? log in" : "new here? make an account"}
+          </button>
           <Link href="/" className="lock-back">back to home</Link>
         </form>
       </div>
@@ -619,9 +656,14 @@ export default function AppPage() {
           ))}
         </div>
         <div className="side-foot">
-          <a href="/index.html" target="_blank" rel="noreferrer">old site</a>
+          <span
+            title={status.user?.email || ""}
+            style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 120, color: "var(--muted)" }}
+          >
+            {status.user?.name || status.user?.email || "account"}
+          </span>
           <a href="https://github.com/Chrxmaticc" target="_blank" rel="noreferrer">github</a>
-          <button onClick={logout} title="Lock the beta" aria-label="Lock the beta"><Icon name="lock" size={14} /></button>
+          <button onClick={logout} title="Log out" aria-label="Log out"><Icon name="lock" size={14} /></button>
         </div>
       </aside>
       {sideOpen && <div className="scrim" onClick={() => setSideOpen(false)} />}
@@ -648,7 +690,7 @@ export default function AppPage() {
             <button className="pill" onClick={() => setTab("settings")} title="Settings"><Icon name="sliders" size={14} /> settings</button>
           )}
           {tab === "chat" && (
-            <button className="pill icon-only" onClick={logout} title="Lock the beta" aria-label="Lock the beta"><Icon name="lock" size={15} /></button>
+            <button className="pill icon-only" onClick={logout} title="Log out" aria-label="Log out"><Icon name="lock" size={15} /></button>
           )}
         </header>
 

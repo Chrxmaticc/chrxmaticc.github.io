@@ -1,21 +1,28 @@
 import { ok, bad, body } from "@/lib/api";
-import { checkPassword, makeToken, COOKIE_NAME, gateEnabled } from "@/lib/auth";
+import { AuthError, COOKIE_NAME, currentUser, makeToken, sessionCookieOptions, signIn, signUp } from "@/lib/auth";
+import { ensureStarterBot } from "@/lib/agent";
 
 export const dynamic = "force-dynamic";
 
+/** Who is signed in right now. */
+export async function GET() {
+  return ok({ user: await currentUser() });
+}
+
+/** Create an account or log in. Body: { action?: "signup" | "login", email, password, name? } */
 export async function POST(req: Request) {
-  if (!gateEnabled()) return ok({ ok: true });
-  const { password } = await body<{ password?: string }>(req);
-  if (!password || !checkPassword(password)) return bad("wrong password", 401);
-  const res = ok({ ok: true });
-  res.cookies.set(COOKIE_NAME, makeToken(), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 30,
-  });
-  return res;
+  const b = await body<{ action?: string; email?: string; password?: string; name?: string }>(req);
+  const action = b.action === "signup" ? "signup" : "login";
+  try {
+    const user = action === "signup" ? await signUp(b) : await signIn(b);
+    if (action === "signup") await ensureStarterBot(user.id);
+    const res = ok({ ok: true, user });
+    res.cookies.set(COOKIE_NAME, makeToken(user.id), sessionCookieOptions());
+    return res;
+  } catch (e: any) {
+    if (e instanceof AuthError) return bad(e.message, e.status);
+    return bad(e?.message || "account request failed", 500);
+  }
 }
 
 export async function DELETE() {

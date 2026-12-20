@@ -1,12 +1,16 @@
 // Tools the bots can call. Each bot only gets the tools allowed by its role.
 // Email and repo changes go through approvals unless auto-approve is on in Settings.
+// Terminal, code, calculator and HTTP tools run in a per-account temp workspace.
 
 import type { ToolDef } from "./ai";
 import * as ghApi from "./github";
 import { sendEmail, recentEmail } from "./email";
-import { webSearch, fetchUrl } from "./search";
+import { webSearch, fetchUrl, isBlockedHost } from "./search";
 import { imageUrl } from "./ai";
-import { get, insert, update } from "./store";
+import { col, get, insert, update, getSetting, setSetting } from "./store";
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 
 export interface ToolCtx {
   botId?: string;
@@ -14,7 +18,7 @@ export interface ToolCtx {
   repo?: string;
   branch?: string;
   emailTo?: string;
-  userId?: string;
+  userId: string;
   /** names of tools enabled for this run */
   allow?: string[];
   /** auto-approve flags from Settings */
@@ -31,6 +35,64 @@ interface Tool {
 }
 
 const obj = (properties: Record<string, any>, required: string[] = []) => ({ type: "object", properties, required });
+
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+const WORK_ROOT = path.join("/tmp", "chromed-work");
+
+/** Per-account working folder for terminal and code tools. */
+function workDir(userId: string) {
+  const safe = String(userId || "anon").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "anon";
+  const dir = path.join(WORK_ROOT, safe);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function checkCommand(cmd: string): string | null {
+  if (!cmd.trim()) return "empty command";
+  if (cmd.length > 2000) return "command too long (2000 max)";
+  const rules: [RegExp, string][] = [
+    [/\bsudo\b|\bsu\s+-/, "sudo is not allowed"],
+    [/\b(shutdown|reboot|poweroff|halt)\b/, "power commands are not allowed"],
+    [/\bmkfs\b|\bdd\s+if=|\bparted\b|\bfdisk\b/, "disk commands are not allowed"],
+    [/\brm\s+(-[a-zA-Z]+\s+)*\/(\s|$)/, "do not delete the root folder"],
+    [/\/etc\/shadow|\/etc\/passwd/, "system files are off limits"],
+    [/:[()]\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, "fork bombs are not allowed"],
+  ];
+  for (const [re, why] of rules) if (re.test(cmd)) return why;
+  return null;
+}
+
+/** Run a program with a short timeout and a scrubbed environment (no server secrets). */
+function runProc(bin: string, args: string[], cwd: string, timeoutMs: number) {
+  return new Promise<{ exit: number | null; output: string; timedOut: boolean }>((resolve) => {
+    execFile(
+      bin,
+      args,
+      {
+        cwd,
+        timeout: timeoutMs,
+        maxBuffer: 256 * 1024,
+        killSignal: "SIGKILL",
+        env: {
+          PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
+          HOME: cwd,
+          TMPDIR: "/tmp",
+          LANG: "C.UTF-8",
+          TERM: "dumb",
+          NODE_ENV: process.env.NODE_ENV || "production",
+        },
+      },
+      (err: any, stdout: string, stderr: string) => {
+        const output = `${stdout || ""}${stderr || ""}`.trim();
+        const timedOut = Boolean(err && (err.killed || err.signal === "SIGKILL"));
+        const exit = err ? (typeof err.code === "number" ? err.code : null) : 0;
+        resolve({ exit, output: output.slice(-8000), timedOut });
+      }
+    );
+  });
+}
 
 const TOOLS: Tool[] = [
   {
@@ -50,6 +112,53 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: "http_request",
+    description: "Send an HTTP request (GET, POST, PUT, PATCH, DELETE) to any public URL and return the status and response text. Use it for APIs, webhooks, and forms.",
+    parameters: obj(
+      {
+        url: { type: "string", description: "http(s) URL" },
+        method: { type: "string", description: "GET, POST, PUT, PATCH, DELETE or HEAD" },
+        headers: { type: "object", description: "optional request headers" },
+        body: { type: "string", description: "optional body (JSON string or text)" },
+      },
+      ["url"]
+    ),
+    async run(args) {
+      try {
+        const u = new URL(String(args.url || ""));
+        if (!/^https?:$/.test(u.protocol)) return { error: "only http(s) URLs" };
+        if (isBlockedHost(u.hostname)) return { error: "blocked address" };
+        const method = String(args.method || "GET").toUpperCase();
+        if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)) return { error: "bad method" };
+        const inputHeaders: Record<string, unknown> = typeof args.headers === "object" && args.headers ? args.headers : {};
+        const headers: Record<string, string> = { "user-agent": UA };
+        for (const [k, v] of Object.entries(inputHeaders)) {
+          if (!k || /[\r\n]/.test(k) || /[\r\n]/.test(String(v))) return { error: "bad header" };
+          headers[k.toLowerCase()] = String(v);
+        }
+        const rawBody = args.body;
+        const body =
+          rawBody === undefined || rawBody === null || method === "GET" || method === "HEAD"
+            ? undefined
+            : typeof rawBody === "string"
+            ? rawBody
+            : JSON.stringify(rawBody);
+        if (body && !headers["content-type"]) headers["content-type"] = "application/json";
+        const res = await fetch(u, { method, headers, body, signal: AbortSignal.timeout(15000), redirect: "follow" });
+        const text = await res.text();
+        return {
+          url: res.url || String(u),
+          status: res.status,
+          contentType: res.headers.get("content-type") || "",
+          text: text.slice(0, 5000),
+          truncated: text.length > 5000,
+        };
+      } catch (e: any) {
+        return { error: e?.message || "request failed" };
+      }
+    },
+  },
+  {
     name: "generate_image",
     description: "Make an image from a text prompt. Returns an image URL the UI shows.",
     parameters: obj({
@@ -63,11 +172,82 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: "run_terminal",
+    description: "Run a shell command in a private Linux terminal on the server. Each account has its own temp folder that keeps files between calls. 15 second limit. Use it to inspect or write files and run programs.",
+    parameters: obj({
+      command: { type: "string", description: "shell command to run" },
+      timeout_ms: { type: "number", description: "optional timeout in milliseconds (1000-30000)" },
+    }, ["command"]),
+    async run(args, ctx) {
+      const cmd = String(args.command || "").trim();
+      const blocked = checkCommand(cmd);
+      if (blocked) return { error: blocked, exit: null };
+      const cwd = workDir(ctx.userId);
+      const timeout = Math.min(30000, Math.max(1000, Number(args.timeout_ms) || 15000));
+      const r = await runProc("/bin/sh", ["-c", cmd], cwd, timeout);
+      await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "terminal", text: `$ ${cmd}`.slice(0, 160), meta: { exit: r.exit } });
+      return {
+        command: cmd,
+        exit: r.exit,
+        timed_out: r.timedOut,
+        output: r.output || "(no output)",
+      };
+    },
+  },
+  {
+    name: "run_code",
+    description: "Run JavaScript (Node.js) code and return the output. console.log prints output. Good for math, data work, and quick scripts.",
+    parameters: obj({
+      code: { type: "string", description: "JavaScript code. console.log prints output." },
+      timeout_ms: { type: "number", description: "optional timeout in milliseconds (1000-30000)" },
+    }, ["code"]),
+    async run(args, ctx) {
+      const code = String(args.code || "");
+      if (!code.trim()) return { error: "empty code" };
+      if (code.length > 20000) return { error: "code too long (20000 max)" };
+      const cwd = workDir(ctx.userId);
+      const file = path.join(cwd, `code-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.js`);
+      fs.writeFileSync(file, code);
+      const timeout = Math.min(30000, Math.max(1000, Number(args.timeout_ms) || 10000));
+      try {
+        const r = await runProc(process.execPath, [file], cwd, timeout);
+        return {
+          language: "javascript",
+          exit: r.exit,
+          timed_out: r.timedOut,
+          output: r.output || "(no output)",
+        };
+      } finally {
+        try {
+          fs.unlinkSync(file);
+        } catch {}
+      }
+    },
+  },
+  {
+    name: "calculator",
+    description: "Do exact math. Supports numbers, + - * / % ** and parentheses.",
+    parameters: obj({ expression: { type: "string", description: "e.g. (22 * 7) / 3" } }, ["expression"]),
+    async run(args) {
+      const expr = String(args.expression || "").trim();
+      if (!expr) return { error: "empty expression" };
+      if (expr.length > 300) return { error: "expression too long" };
+      if (!/^[0-9+\-*/().%\s]+$/.test(expr)) return { error: "only numbers and + - * / % ** ( ) are allowed" };
+      try {
+        const value = Function(`"use strict"; return (${expr});`)();
+        if (typeof value !== "number" || !Number.isFinite(value)) return { error: "not a number" };
+        return { expression: expr, value };
+      } catch (e: any) {
+        return { error: e?.message || "bad math" };
+      }
+    },
+  },
+  {
     name: "repo_tree",
     description: "List files in a GitHub repo (owner/name). Uses the active repo if none is given.",
     parameters: obj({ repo: { type: "string" }, branch: { type: "string" } }),
     async run(args, ctx) {
-      const token = await ghApi.getToken();
+      const token = await ghApi.getToken(ctx.userId);
       if (!token) return { error: "github is not connected — add a fine-grained personal access token in the GitHub panel" };
       const repo = args.repo || ctx.repo;
       if (!repo) return { error: "no repo selected" };
@@ -83,7 +263,7 @@ const TOOLS: Tool[] = [
     description: "Read a file from a GitHub repo.",
     parameters: obj({ path: { type: "string" }, repo: { type: "string" }, branch: { type: "string" } }, ["path"]),
     async run(args, ctx) {
-      const token = await ghApi.getToken();
+      const token = await ghApi.getToken(ctx.userId);
       if (!token) return { error: "github is not connected" };
       const repo = args.repo || ctx.repo;
       if (!repo) return { error: "no repo selected" };
@@ -105,7 +285,7 @@ const TOOLS: Tool[] = [
       branch: { type: "string" },
     }, ["path", "content"]),
     async run(args, ctx) {
-      const token = await ghApi.getToken();
+      const token = await ghApi.getToken(ctx.userId);
       if (!token) return { error: "github is not connected — add a fine-grained personal access token in the GitHub panel" };
       const repo = args.repo || ctx.repo;
       if (!repo) return { error: "no repo selected" };
@@ -117,19 +297,19 @@ const TOOLS: Tool[] = [
         message: String(args.message || `chore: update ${args.path} via chromed`),
       };
       if (!ctx.autoApprove?.repo) {
-        const pending = await insert("approvals", {
+        const pending = await insert(col(ctx.userId, "approvals"), {
           kind: "repo_write",
           botId: ctx.botId,
           bot: ctx.botName,
           status: "pending",
           payload,
         });
-        await insert("activity", { bot: ctx.botName, kind: "approval", text: `commit to ${repo}/${payload.path} is waiting for your OK` });
+        await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "approval", text: `commit to ${repo}/${payload.path} is waiting for your OK` });
         return { status: "pending_approval", id: pending.id, note: "Tell the user the repo change is waiting for their OK in the Approvals list." };
       }
       try {
         const r = await ghApi.writeFile(repo, payload.path, payload.content, payload.message, payload.branch, token.accessToken);
-        await insert("activity", { bot: ctx.botName, kind: "repo", text: `committed ${args.path} to ${repo} (auto-approved)`, meta: r });
+        await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "repo", text: `committed ${args.path} to ${repo} (auto-approved)`, meta: r });
         return r;
       } catch (e: any) {
         return { error: e.message };
@@ -141,7 +321,7 @@ const TOOLS: Tool[] = [
     description: "List recent commits in a GitHub repo.",
     parameters: obj({ repo: { type: "string" }, branch: { type: "string" } }),
     async run(args, ctx) {
-      const token = await ghApi.getToken();
+      const token = await ghApi.getToken(ctx.userId);
       if (!token) return { error: "github is not connected" };
       const repo = args.repo || ctx.repo;
       if (!repo) return { error: "no repo selected" };
@@ -157,7 +337,7 @@ const TOOLS: Tool[] = [
     description: "List open issues in a GitHub repo.",
     parameters: obj({ repo: { type: "string" } }),
     async run(args, ctx) {
-      const token = await ghApi.getToken();
+      const token = await ghApi.getToken(ctx.userId);
       if (!token) return { error: "github is not connected" };
       const repo = args.repo || ctx.repo;
       if (!repo) return { error: "no repo selected" };
@@ -173,25 +353,25 @@ const TOOLS: Tool[] = [
     description: "Open a new issue in a GitHub repo. Waits for approval unless auto-approve for repo changes is on.",
     parameters: obj({ title: { type: "string" }, body: { type: "string" }, repo: { type: "string" } }, ["title"]),
     async run(args, ctx) {
-      const token = await ghApi.getToken();
+      const token = await ghApi.getToken(ctx.userId);
       if (!token) return { error: "github is not connected — add a fine-grained personal access token in the GitHub panel" };
       const repo = args.repo || ctx.repo;
       if (!repo) return { error: "no repo selected" };
       const payload = { repo: String(repo), title: String(args.title), body: String(args.body || "") };
       if (!ctx.autoApprove?.repo) {
-        const pending = await insert("approvals", {
+        const pending = await insert(col(ctx.userId, "approvals"), {
           kind: "repo_issue",
           botId: ctx.botId,
           bot: ctx.botName,
           status: "pending",
           payload,
         });
-        await insert("activity", { bot: ctx.botName, kind: "approval", text: `new issue "${payload.title}" in ${repo} is waiting for your OK` });
+        await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "approval", text: `new issue "${payload.title}" in ${repo} is waiting for your OK` });
         return { status: "pending_approval", id: pending.id, note: "Tell the user the issue is waiting for their OK in the Approvals list." };
       }
       try {
         const r = await ghApi.createIssue(repo, payload.title, payload.body, token.accessToken);
-        await insert("activity", { bot: ctx.botName, kind: "repo", text: `opened issue #${r.number} "${payload.title}" in ${repo} (auto-approved)`, meta: r });
+        await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "repo", text: `opened issue #${r.number} "${payload.title}" in ${repo} (auto-approved)`, meta: r });
         return r;
       } catch (e: any) {
         return { error: e.message };
@@ -213,21 +393,21 @@ const TOOLS: Tool[] = [
       const payload = { to: String(args.to), subject: String(args.subject || ""), text: String(args.text || "") };
       if (ctx.autoApprove?.email) {
         try {
-          const r = await sendEmail(payload);
-          await insert("activity", { bot: ctx.botName, kind: "email", text: `sent email to ${payload.to} (auto-approved)`, meta: r });
+          const r = await sendEmail(ctx.userId, payload);
+          await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "email", text: `sent email to ${payload.to} (auto-approved)`, meta: r });
           return { status: "sent", id: r.id, to: r.to };
         } catch (e: any) {
           return { error: `auto-send failed: ${e.message}` };
         }
       }
-      const pending = await insert("approvals", {
+      const pending = await insert(col(ctx.userId, "approvals"), {
         kind: "email",
         botId: ctx.botId,
         bot: ctx.botName,
         status: "pending",
         payload,
       });
-      await insert("activity", { bot: ctx.botName, kind: "approval", text: `email to ${args.to} is waiting for your OK` });
+      await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "approval", text: `email to ${args.to} is waiting for your OK` });
       return { status: "pending_approval", id: pending.id, note: "Tell the user the email draft is waiting for their OK in the Approvals list." };
     },
   },
@@ -248,11 +428,12 @@ const TOOLS: Tool[] = [
     async run(args, ctx) {
       const fact = String(args.fact || "").trim().slice(0, 300);
       if (!fact) return { error: "empty fact" };
-      const key = "memory:" + (ctx.userId || "owner");
-      const cur = (await get("settings", key))?.value || { facts: [] as string[] };
+      const key = "memory:owner";
+      const cur = (await getSetting<{ facts?: string[] } | null>(ctx.userId, key, null)) || { facts: [] };
+      if (!cur.facts) cur.facts = [];
       if (!cur.facts.includes(fact)) cur.facts.push(fact);
       cur.facts = cur.facts.slice(-80);
-      await insert("settings", { value: cur }, key);
+      await setSetting(ctx.userId, key, cur);
       return { saved: fact };
     },
   },
@@ -261,9 +442,9 @@ const TOOLS: Tool[] = [
     description: "Queue a task for another bot on the team to do later, in its own chat.",
     parameters: obj({ bot_id: { type: "string" }, task: { type: "string" } }, ["bot_id", "task"]),
     async run(args, ctx) {
-      const bot = await get("bots", String(args.bot_id));
+      const bot = await get(col(ctx.userId, "bots"), String(args.bot_id));
       if (!bot) return { error: "bot not found" };
-      const task = await insert("tasks", {
+      const task = await insert(col(ctx.userId, "tasks"), {
         botId: bot.id,
         botName: bot.name,
         title: String(args.task).slice(0, 200),
@@ -271,13 +452,27 @@ const TOOLS: Tool[] = [
         status: "queued",
         from: ctx.botName,
       });
-      await insert("activity", { bot: ctx.botName, kind: "task", text: `handed "${task.title}" to ${bot.name}` });
+      await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "task", text: `handed "${task.title}" to ${bot.name}` });
       return { queued: task.id, bot: bot.name };
     },
   },
 ];
 
 export const ALL_TOOL_NAMES = TOOLS.map((t) => t.name);
+
+/** Tools a new bot gets unless the user changes them. */
+export const DEFAULT_TOOL_NAMES = [
+  "web_search",
+  "fetch_url",
+  "generate_image",
+  "run_terminal",
+  "run_code",
+  "calculator",
+  "http_request",
+  "repo_tree",
+  "repo_read_file",
+  "remember",
+];
 
 export function toolDefs(names: string[]): ToolDef[] {
   return TOOLS.filter((t) => names.includes(t.name)).map((t) => ({
@@ -306,41 +501,42 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolCtx): Prom
 }
 
 /** Run a pending approval: email send, repo commit, or new issue. */
-export async function approveAction(approvalId: string) {
-  const a = await get("approvals", approvalId);
+export async function approveAction(userId: string, approvalId: string) {
+  const approvals = col(userId, "approvals");
+  const a = await get(approvals, approvalId);
   if (!a) throw new Error("approval not found");
   if (a.status !== "pending") return a;
   try {
     if (a.kind === "email") {
-      const r = await sendEmail(a.payload);
-      await insert("activity", { bot: a.bot, kind: "email", text: `sent email to ${a.payload.to}`, meta: r });
-      return update("approvals", approvalId, { status: "sent", result: r });
+      const r = await sendEmail(userId, a.payload);
+      await insert(col(userId, "activity"), { bot: a.bot, kind: "email", text: `sent email to ${a.payload.to}`, meta: r });
+      return update(approvals, approvalId, { status: "sent", result: r });
     }
     if (a.kind === "repo_write") {
-      const token = await ghApi.getToken();
+      const token = await ghApi.getToken(userId);
       if (!token) throw new Error("github is not connected");
       const p = a.payload || {};
       const r = await ghApi.writeFile(String(p.repo), String(p.path), String(p.content ?? ""), String(p.message || ""), String(p.branch || ""), token.accessToken);
-      await insert("activity", { bot: a.bot, kind: "repo", text: `committed ${p.path} to ${p.repo}`, meta: r });
-      return update("approvals", approvalId, { status: "done", result: r });
+      await insert(col(userId, "activity"), { bot: a.bot, kind: "repo", text: `committed ${p.path} to ${p.repo}`, meta: r });
+      return update(approvals, approvalId, { status: "done", result: r });
     }
     if (a.kind === "repo_issue") {
-      const token = await ghApi.getToken();
+      const token = await ghApi.getToken(userId);
       if (!token) throw new Error("github is not connected");
       const p = a.payload || {};
       const r = await ghApi.createIssue(String(p.repo), String(p.title), String(p.body || ""), token.accessToken);
-      await insert("activity", { bot: a.bot, kind: "repo", text: `opened issue #${r.number} "${p.title}" in ${p.repo}`, meta: r });
-      return update("approvals", approvalId, { status: "done", result: r });
+      await insert(col(userId, "activity"), { bot: a.bot, kind: "repo", text: `opened issue #${r.number} "${p.title}" in ${p.repo}`, meta: r });
+      return update(approvals, approvalId, { status: "done", result: r });
     }
     throw new Error("unknown approval kind");
   } catch (e: any) {
-    const failed = await update("approvals", approvalId, { status: "failed", error: e?.message || "action failed" });
-    await insert("activity", { bot: a.bot, kind: "approval", text: `approved action failed: ${e?.message || "unknown error"}` });
+    const failed = await update(approvals, approvalId, { status: "failed", error: e?.message || "action failed" });
+    await insert(col(userId, "activity"), { bot: a.bot, kind: "approval", text: `approved action failed: ${e?.message || "unknown error"}` });
     return failed;
   }
 }
 
 /** Back-compat alias. */
-export async function approveEmail(approvalId: string) {
-  return approveAction(approvalId);
+export async function approveEmail(userId: string, approvalId: string) {
+  return approveAction(userId, approvalId);
 }

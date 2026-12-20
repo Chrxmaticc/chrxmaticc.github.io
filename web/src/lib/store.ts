@@ -70,6 +70,11 @@ export function newId(prefix = "") {
   return prefix + crypto.randomBytes(8).toString("hex");
 }
 
+/** Collection name for one account's data. */
+export function col(userId: string, collection: string) {
+  return `u:${userId}:${collection}`;
+}
+
 export async function insert(collection: string, data: Row, id?: string): Promise<Row> {
   const now = Date.now();
   const row = { id: id || data.id || newId(), ...data, createdAt: data.createdAt ?? now, updatedAt: now };
@@ -132,11 +137,11 @@ export async function findBy(collection: string, key: string, value: any): Promi
   return rows.filter((r) => r[key] === value);
 }
 
-/** Shared key/value settings (GitHub tokens, owner email, etc.). */
-export async function getSetting<K = Row>(key: string, fallback: K): Promise<K> {
-  const r = await get("settings", key);
+/** Per-account key/value settings (GitHub token, active bot, memory, auto-approve). */
+export async function getSetting<K = Row>(userId: string, key: string, fallback: K): Promise<K> {
+  const r = await get(col(userId, "settings"), key);
   return (r?.value as K) ?? fallback;
 }
-export async function setSetting(key: string, value: any) {
-  return insert("settings", { value }, key);
+export async function setSetting(userId: string, key: string, value: any) {
+  return insert(col(userId, "settings"), { value }, key);
 }

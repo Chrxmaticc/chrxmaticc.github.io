@@ -2,7 +2,7 @@
 // Sending needs RESEND_API_KEY + EMAIL_FROM.
 // Reading needs EMAIL_INBOUND_ADDRESS (set in Resend → Inbound) and the webhook pointed to /api/email/inbound.
 
-import { insert, list, getSetting } from "./store";
+import { insert, list, getSetting, col } from "./store";
 import crypto from "node:crypto";
 
 const RESEND = "https://api.resend.com";
@@ -11,7 +11,7 @@ export function emailFrom() {
   return process.env.EMAIL_FROM || "Chromed <onboarding@resend.dev>";
 }
 
-export async function sendEmail({ to, subject, text }: { to: string; subject: string; text: string }) {
+export async function sendEmail(userId: string, { to, subject, text }: { to: string; subject: string; text: string }) {
   if (!process.env.RESEND_API_KEY) {
     throw new Error("email is not set up — add RESEND_API_KEY on the server");
   }
@@ -26,7 +26,7 @@ export async function sendEmail({ to, subject, text }: { to: string; subject: st
   });
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`resend ${res.status}: ${data?.message || "send failed"}`);
-  const rec = await insert("email_sent", { to: toList, subject, text: text.slice(0, 4000), resendId: data.id, direction: "sent" });
+  const rec = await insert(col(userId, "email_sent"), { to: toList, subject, text: text.slice(0, 4000), resendId: data.id, direction: "sent" });
   return { id: data.id, to: toList, from: emailFrom(), record: rec.id };
 }
 
@@ -77,8 +77,8 @@ export async function ingestInbound(payload: any) {
   });
 }
 
-export async function emailStatus() {
-  const s = await getSetting<{ inbound?: string }>("email", {});
+export async function emailStatus(userId: string) {
+  const s = await getSetting<{ inbound?: string }>(userId, "email", {});
   return {
     sending: Boolean(process.env.RESEND_API_KEY),
     from: emailFrom(),

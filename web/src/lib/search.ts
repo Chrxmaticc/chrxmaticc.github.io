@@ -89,20 +89,27 @@ export async function webSearch(query: string, max = 6) {
   return { query, results: [], error: lastErr };
 }
 
+/** True for localhost and private network hosts, so tools do not call inside the server. */
+export function isBlockedHost(hostname: string) {
+  const host = hostname.toLowerCase();
+  return (
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host === "[::1]" ||
+    host === "::1" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
+  );
+}
+
 export async function fetchUrl(url: string) {
   try {
     const u = new URL(url);
     if (!/^https?:$/.test(u.protocol)) return { url, error: "only http(s) URLs" };
     // Block obvious internal addresses.
     const host = u.hostname.toLowerCase();
-    if (
-      host === "localhost" ||
-      host === "0.0.0.0" ||
-      host === "[::1]" ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal") ||
-      /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
-    ) {
+    if (isBlockedHost(host)) {
       return { url, error: "blocked address" };
     }
     const res = await fetch(u, {
