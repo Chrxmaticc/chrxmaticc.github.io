@@ -26,6 +26,8 @@
   background-size: auto, auto, 64px 64px, 64px 64px;
 }
 .land ::selection { background: #fafafa; color: #050505; }
+.land a:focus-visible, .land button:focus-visible, .land summary:focus-visible { outline: 2px solid #fafafa; outline-offset: 3px; border-radius: 10px; }
+.land .land-btn:active { transform: translateY(1px) scale(0.99); }
 .land ::-webkit-scrollbar { width: 9px; }
 .land ::-webkit-scrollbar-track { background: #050505; }
 .land ::-webkit-scrollbar-thumb { background: #2e2e2e; border-radius: 9px; border: 2px solid #050505; }
@@ -288,7 +290,7 @@
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
   opacity: 0.55;
 }
-.land-card:hover { border-color: rgba(255, 255, 255, 0.3); transform: translateY(-3px); }
+.land-card:hover { border-color: rgba(255, 255, 255, 0.3); transform: translateY(-3px); box-shadow: 0 30px 70px -46px rgba(255, 255, 255, 0.32); }
 .land-card.span-4 { grid-column: span 4; }
 .land-card.span-3 { grid-column: span 3; }
 .land-card.span-2 { grid-column: span 2; }
@@ -468,6 +470,7 @@
 }
 .land-faq-item summary::-webkit-details-marker { display: none; }
 .land-faq-item summary:hover { color: #ffffff; padding-left: 10px; }
+.land-faq-item[open] summary { color: #ffffff; }
 .land-faq-plus { width: 20px; height: 20px; flex-shrink: 0; color: #a8a8a8; transition: transform 0.25s ease, color 0.2s ease; }
 .land-faq-item[open] .land-faq-plus { transform: rotate(45deg); color: #fafafa; }
 .land-faq-item p { padding: 0 4px 26px; max-width: 720px; color: #a3a3a3; font-size: 15.5px; line-height: 1.68; }
@@ -495,6 +498,7 @@
 .land-foot-links { display: flex; gap: 6px; margin-left: auto; }
 .land-foot-links a { color: #a3a3a3; text-decoration: none; font-size: 13px; padding: 7px 11px; border-radius: 999px; }
 .land-foot-links a:hover { color: #fafafa; background: var(--lsurf); }
+.land-foot-links a:focus-visible, .land-links a:focus-visible { border-radius: 999px; }
 .land-foot-note { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.06em; color: #666; }
 
 /* responsive */
