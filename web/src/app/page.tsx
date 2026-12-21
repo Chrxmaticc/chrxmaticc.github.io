@@ -4,9 +4,22 @@ import { ChromedMark, Icon } from "./icons";
 import { HeroCore, SquadGraph } from "./landing-art";
 import "./landing.css";
 
+const META_DESC = "chromed is a free, unlimited ai with a real personality. run a squad of bots at once, sync with GitHub, send email, search the web, make images. invite-only beta, no tiers.";
+
 export const metadata: Metadata = {
   title: "chromed — ai without a leash",
-  description: "chromed is a free, unlimited ai with a real personality. run a squad of bots at once, sync with GitHub, send email, search the web, make images. beta, no tiers.",
+  description: META_DESC,
+  openGraph: {
+    title: "chromed — ai without a leash",
+    description: META_DESC,
+    siteName: "chromed",
+    type: "website",
+  },
+  twitter: {
+    card: "summary",
+    title: "chromed — ai without a leash",
+    description: META_DESC,
+  },
 };
 
 const MARQUEE = [
@@ -39,11 +52,15 @@ const MODES = [
 const TOOLS = [
   "web_search",
   "fetch_url",
+  "clone_website",
+  "find_site_repo",
   "http_request",
   "generate_image",
   "run_terminal",
   "run_code",
   "calculator",
+  "spotify",
+  "discord",
   "repo_tree",
   "repo_read_file",
   "repo_write_file",
@@ -59,7 +76,11 @@ const TOOLS = [
 const FAQS = [
   {
     q: "is it really free?",
-    a: "yes. make a free account with an email and password, then everything is open: no tiers, no credit counter, and no upgrade button. unlimited messages, unlimited bots.",
+    a: "yes. beta is invite only: you need a CHRM- beta key from someone already inside. after that everything is open: no tiers, no credit counter, and no upgrade button. unlimited messages, unlimited bots.",
+  },
+  {
+    q: "how do invite keys work?",
+    a: "every account gets 5 invite keys for life. one key makes one account. deleted keys still count toward the 5, and when you make your 5th key every key you made locks and stops working. give them out one at a time, not all at once.",
   },
   {
     q: "can bots run terminal commands?",
@@ -133,7 +154,7 @@ export default function LandingPage() {
       <section className="land-hero">
         <div className="land-hero-copy">
           <div className="land-eyebrow">
-            <span className="land-pulse" /> beta · free forever · no tiers · no limits
+            <span className="land-pulse" /> invite-only beta · free forever · no tiers · no limits
           </div>
           <h1>
             an ai with a<br />
@@ -154,7 +175,7 @@ export default function LandingPage() {
           <div className="land-stats">
             <div><b>10</b><span>unhinged modes</span></div>
             <div><b>06</b><span>bots in parallel</span></div>
-            <div><b>17</b><span>tools on tap</span></div>
+            <div><b>21</b><span>tools on tap</span></div>
             <div><b>00</b><span>tiers. ever.</span></div>
           </div>
         </div>
