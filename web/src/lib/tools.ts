@@ -3,6 +3,7 @@
 // Terminal, code, calculator and HTTP tools run in a per-account temp workspace.
 
 import type { ToolDef } from "./ai";
+import { clipToolOut } from "./aifix";
 import * as ghApi from "./github";
 import { sendEmail, recentEmail } from "./email";
 import { webSearch, fetchUrl, isBlockedHost } from "./search";
@@ -599,20 +600,7 @@ const TOOLS: Tool[] = [
 export const ALL_TOOL_NAMES = TOOLS.map((t) => t.name);
 
 /** Tools a new bot gets unless the user changes them. */
-export const DEFAULT_TOOL_NAMES = [
-  "web_search",
-  "fetch_url",
-  "generate_image",
-  "run_terminal",
-  "run_code",
-  "calculator",
-  "http_request",
-  "spotify",
-  "discord",
-  "repo_tree",
-  "repo_read_file",
-  "remember",
-];
+export const DEFAULT_TOOL_NAMES = ["web_search", "fetch_url", "generate_image", "run_terminal", "run_code", "calculator", "http_request", "spotify", "discord", "repo_tree", "repo_read_file", "remember"];
 
 export function toolDefs(names: string[]): ToolDef[] {
   return TOOLS.filter((t) => names.includes(t.name)).map((t) => ({
@@ -632,9 +620,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolCtx): Prom
     return JSON.stringify({ error: "bad JSON arguments" });
   }
   try {
-    const out = await t.run(args, ctx);
-    const s = typeof out === "string" ? out : JSON.stringify(out);
-    return s.length > 6000 ? s.slice(0, 6000) + "…(truncated)" : s;
+    return clipToolOut(await t.run(args, ctx));
   } catch (e: any) {
     return JSON.stringify({ error: e?.message || "tool failed" });
   }
