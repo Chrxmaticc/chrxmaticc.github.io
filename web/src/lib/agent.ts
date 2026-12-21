@@ -11,7 +11,7 @@ import { getAutoApprove, getProfile } from "./settings";
 import { findLearned, getLearning, learningNote } from "./feedback";
 import { looksLikeActionPromise, looksLikeEditAsk, looksLikeClaimDone, actionNudge, SIDE_EFFECT_TOOL_RE } from "./actionguard";
 import { repoContext } from "./repocontext";
-import { fixToolCall } from "./aifix";
+import { fixToolCall, toPlainMessages, fileReply } from "./aifix";
 
 export interface BotDoc {
   id: string;
@@ -193,7 +193,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const bot = (await get(bots, botId)) as BotDoc | null;
   if (!bot) throw new Error("bot not found");
   const maxSteps = opts.maxSteps ?? 8;
-  // discord, clone_website, find_site_repo and repo_write_file are always on so existing bots get the bridge, website copying, repo finding and file edits too (repo writes still wait for approval unless auto-approve is on).
+  // Always-on tools (repo writes still wait for approval unless auto-approve is on).
   const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file"])];
   const [mem, ghSetting, autoApprove, profile, learning] = await Promise.all([
     getSetting<any>(userId, "memory:owner", null),
@@ -239,7 +239,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       "Always write a short message to the user in the same turn as your tool calls: one casual sentence in your own voice about what you are about to do or what you just found. Never send a turn with only tool calls and no words.",
       "Make tool calls only through the real tool call system. Never type fake tool tags like <tool_call>, <tool call>, <tool arg cmd> or raw JSON tool objects in your reply text. If you feel the urge to write a tag, call the tool instead.",
       "Never end a turn with just a promise like 'let me edit the file' or 'i'll update it'. If the user asked for a change, call the tool in the same turn and answer only after the tool result comes back. Do not say something is done until a tool result shows it is done. To edit a repo file: repo_read_file for the current content, then repo_write_file with the full new content and a commit message.",
-      "When you talk about repo files, use the real file list in this prompt and call repo_read_file before you edit or explain a file. Never guess file names or file contents.",
+      "When you talk about repo files, use the real file list in this prompt and call repo_read_file before you edit or explain a file. Never guess file names or file contents. When the user asks to see or read a file, paste its full content in a code block.",
       "If the user asked you to run a command, send email, or change repo files, do it with tools.",
       `Approval settings: email auto-approve is ${autoApprove.email ? "ON (send at once, no approval step)" : "OFF (email waits for the user's OK)"}. Repo changes auto-approve is ${autoApprove.repo ? "ON (commit and open issues at once)" : "OFF (repo changes wait for the user's OK)"}. When a tool returns pending_approval, tell the user it is waiting in the Approvals list. Never claim an action ran when it is only pending.`,
       bot.instruction ? `Your standing job: ${bot.instruction}` : "",
@@ -276,12 +276,13 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   let thinking = "";
   let refusalRetried = false;
   let actionNudges = 0;
-  // On prompts that often trigger a reflex refusal, hold streamed text back until the reply is checked.
+  // Hold streamed text on prompts that often trigger a refusal.
   let textHeld = Boolean(emit) && REFUSAL_HINT_RE.test(userText);
   let heldText = "";
   let streamedText = "";
   let roundText = "";
   let lastAssistantText = "";
+  const readFiles: { path: string; content: string }[] = [];
   const releaseHeld = () => {
     if (textHeld && heldText) {
       streamedText += heldText;
@@ -292,7 +293,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     textHeld = false;
   };
 
-  // A previous thumbs up on the exact same prompt: reuse the liked answer (faster, fewer tokens).
+  // Reuse a liked answer for the same prompt.
   const learnedHit = !opts.modeOverride && !opts.modelOverride ? findLearned(learning, userText, bot.id) : null;
   let usedLearned = false;
   if (learnedHit) {
@@ -302,8 +303,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     usedLearned = true;
   }
 
-  // Run one tool call, send its live events and keep its step record.
-  // The step slot is reserved right away, so parallel calls keep stable indexes.
+  // Run one tool call. Reserve its step slot now so parallel calls keep stable indexes.
   const runToolCall = async (name: string, rawArgs: string): Promise<string> => {
     const index = steps.length;
     const slot: RunResult["steps"][number] = { tool: name, args: rawArgs.slice(0, 400), result: "" };
@@ -327,6 +327,9 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         if (u) images.push(u);
       } catch {}
     }
+    if (name === "repo_read_file") {
+      try { const d = JSON.parse(result); if (typeof d?.content === "string") readFiles.push({ path: String(d.path || ""), content: d.content }); } catch {}
+    }
     slot.result = String(result ?? "").slice(0, 600);
     emit?.({ type: "result", index, tool: name, result: slot.result });
     return String(result ?? "");
@@ -337,8 +340,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const cloneUrl = usedLearned ? null : cloneUrlFrom(userText);
   const findUrl = usedLearned ? null : siteRepoUrlFrom(userText);
   let repoPrefetched = "";
-  // Hybrid first step: when the user gives a website URL and asks for its GitHub repo/source,
-  // collect real evidence (full site HTML + GitHub lookup) before the model answers, so it does not guess usernames.
+  // Website repo lookup first, so the model answers from real evidence.
   if (findUrl && allow.includes("find_site_repo")) {
     repoPrefetched = await runToolCall("find_site_repo", JSON.stringify({ url: findUrl }));
     messages.push({
@@ -488,7 +490,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
           "system note (not a new request): you already ran the tools above and their results are in the tool messages. write your short reply to the user now in character, lowercase, about what you found or did. do not call tools and do not promise anything.",
       });
       try {
-        const r = await chat(modelKey, messages, {
+        const r = await chat(modelKey, toPlainMessages(messages), {
           temperature: 0.75,
           maxTokens: 900,
           tools: undefined,
@@ -503,13 +505,14 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         }
       } catch {}
     }
+    if (!reply || looksLikeActionPromise(reply)) reply = fileReply(readFiles) || reply;
     if (!reply) reply = (repoPrefetched ? repoReplyFrom(repoPrefetched) : "") || fallbackReply(steps);
   } catch (e: any) {
     error = e?.message || "run failed";
     // Keep whatever real text was already streamed instead of replacing it with an error line.
-    const base = streamedText.trim() || lastAssistantText || heldText.trim() || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "");
+    const base = fileReply(readFiles) || streamedText.trim() || lastAssistantText || heldText.trim() || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "");
     reply =
-      base && steps.length
+      base && steps.length && !readFiles.length
         ? `${base}\n\n(tools ran; final reply failed: ${String(error).slice(0, 160)})`
         : base || `it broke — ${error}`;
   }
