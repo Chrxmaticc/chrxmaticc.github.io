@@ -7,8 +7,6 @@ import { getSetting, setSetting } from "./store";
 const API = "https://api.github.com";
 const UA = "chromed-web";
 
-export const FINE_GRAINED_PREFIX = "github_pat_";
-
 export function isFineGrainedPat(tok: string | undefined | null): boolean {
   return /^github_pat_[A-Za-z0-9_]+$/.test(String(tok || "").trim());
 }

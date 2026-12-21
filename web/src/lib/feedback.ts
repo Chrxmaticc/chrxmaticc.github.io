@@ -2,7 +2,7 @@
 // Thumbs up saves the answer as a liked example. A repeated prompt returns the liked answer
 // right away (faster, no model call). Liked and disliked notes also go into the system prompt.
 
-import { insert, list, getSetting, setSetting } from "./store";
+import { insert, getSetting, setSetting } from "./store";
 
 export interface FeedbackDoc {
   id?: string;
@@ -139,8 +139,4 @@ export function learningNote(learning: Learning): string {
     parts.push(`# ANSWERS THE USER DID NOT LIKE (avoid these mistakes)\n${bad}`);
   }
   return parts.join("\n\n");
-}
-
-export async function listFeedback(max = 200): Promise<FeedbackDoc[]> {
-  return (await list("feedback", max)) as FeedbackDoc[];
 }

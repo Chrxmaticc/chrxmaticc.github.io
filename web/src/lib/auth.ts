@@ -96,10 +96,6 @@ export async function currentUser(): Promise<UserPublic | null> {
   return publicUser(u);
 }
 
-export async function isAuthed() {
-  return Boolean(await currentUser());
-}
-
 export async function signUp(input: { email?: string; password?: string; name?: string; key?: string }): Promise<UserPublic> {
   // Beta is invite only: every sign up needs a CHRM- access key that is still usable.
   const keyRaw = normalizeKey(input.key);

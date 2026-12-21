@@ -9,8 +9,6 @@ export interface AutoApprove {
   repo: boolean;
 }
 
-export const DEFAULT_AUTO_APPROVE: AutoApprove = { email: false, repo: false };
-
 export async function getAutoApprove(userId: string): Promise<AutoApprove> {
   const v = await getSetting<Partial<AutoApprove> | null>(userId, "autoApprove", null);
   return { email: Boolean(v?.email), repo: Boolean(v?.repo) };
