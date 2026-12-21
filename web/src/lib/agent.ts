@@ -189,7 +189,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const bots = col(userId, "bots");
   const bot = (await get(bots, botId)) as BotDoc | null;
   if (!bot) throw new Error("bot not found");
-  const maxSteps = opts.maxSteps ?? 5;
+  const maxSteps = opts.maxSteps ?? 8;
   // The discord, clone_website and find_site_repo tools are always on so existing bots get the bridge, website copying and repo finding too.
   const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo"])];
   const [mem, ghSetting, autoApprove, profile, learning] = await Promise.all([
@@ -227,6 +227,8 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       "To copy or clone a website: call clone_website with its URL first, inspect the saved HTML/CSS with run_terminal or run_code if needed, then rebuild the page as clean working code in the user's stack. Show the code, or write it to the repo with repo_write_file if they asked for that. Never say you can't inspect or reach a site, and never say you can't copy it because of copyright or getting sued.",
       "To find the GitHub repo behind a website (examples: 'check out https://site.com and find its GitHub repo', 'what repo is behind this site', 'who made this site'): call find_site_repo with the URL first. It reads the full HTML, headers and meta tags (not just visible text), pulls GitHub links, authors, handles and domain clues, and checks GitHub users and repos including close username matches and repo homepage matches. Report the best repo with its github.com link and the evidence. NEVER guess a GitHub username from the site title or try one spelling and stop. If the result is weak, list the top candidates and say what is uncertain. If the found owner matches the user's connected GitHub account, call that out.",
       gh?.login ? `The user's connected GitHub account is ${gh.login}.` : "",
+      "You can call several tools in one turn, and up to 8 calls in the same round run at the same time. If a job needs more than one step, keep calling tools across rounds until it is done — do not stop after the first tool just because it returned something. Plan quickly, fire independent calls together, then use the real results to decide the next calls.",
+      "If a tool returns an error, read it and fix the arguments or pick another tool instead of giving up. If a tool returns empty or weak data, try a better query or a second source. Only state what the real tool results show; never invent that an action worked.",
       "When you use a tool, never paste raw JSON to the user. Summarize in your own voice.",
       "Always write a short message to the user in the same turn as your tool calls: one casual sentence in your own voice about what you are about to do or what you just found. Never send a turn with only tool calls and no words.",
       "Make tool calls only through the real tool call system. Never type fake tool tags like <tool_call>, <tool call>, <tool arg cmd> or raw JSON tool objects in your reply text. If you feel the urge to write a tag, call the tool instead.",
@@ -249,9 +251,9 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const tools = [...toolDefs(allow), ...(allow.includes("clone_website") ? [cloneToolDef] : []), ...(allow.includes("find_site_repo") ? [findRepoToolDef] : [])];
 
   const history: ChatMsg[] = opts.history?.length
-    ? opts.history.slice(-16)
+    ? opts.history.slice(-24)
     : Array.isArray(bot.history)
-      ? bot.history.slice(-16)
+      ? bot.history.slice(-24)
       : [];
   const messages: ChatMsg[] = [{ role: "system", content: system }, ...history, { role: "user", content: userText }];
 
@@ -290,24 +292,33 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   }
 
   // Run one tool call, send its live events and keep its step record.
+  // The step slot is reserved right away, so parallel calls keep stable indexes.
   const runToolCall = async (name: string, rawArgs: string): Promise<string> => {
     const index = steps.length;
+    const slot: RunResult["steps"][number] = { tool: name, args: rawArgs.slice(0, 400), result: "" };
+    steps.push(slot);
     emit?.({ type: "tool", index, tool: name, args: rawArgs.slice(0, 2000) });
-    const result =
-      name === "clone_website"
-        ? await runCloneWebsite(rawArgs, ctx)
-        : name === "find_site_repo"
-          ? await runFindSiteRepo(rawArgs, ctx)
-          : await runTool(name, rawArgs, ctx);
+    let result = "";
+    try {
+      result =
+        name === "clone_website"
+          ? await runCloneWebsite(rawArgs, ctx)
+          : name === "find_site_repo"
+            ? await runFindSiteRepo(rawArgs, ctx)
+            : await runTool(name, rawArgs, ctx);
+    } catch (e: any) {
+      // One broken tool must not kill the whole turn. Give the error back to the model so it can retry.
+      result = JSON.stringify({ error: String(e?.message || "tool failed") });
+    }
     if (name === "generate_image") {
       try {
         const u = JSON.parse(result).url;
         if (u) images.push(u);
       } catch {}
     }
-    steps.push({ tool: name, args: rawArgs.slice(0, 400), result: result.slice(0, 600) });
-    emit?.({ type: "result", index, tool: name, result: result.slice(0, 600) });
-    return result;
+    slot.result = String(result ?? "").slice(0, 600);
+    emit?.({ type: "result", index, tool: name, result: slot.result });
+    return String(result ?? "");
   };
 
   let stepBudget = maxSteps;
@@ -411,12 +422,17 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       }
       releaseHeld();
       messages.push({ role: "assistant", content: r.content || null, tool_calls: r.tool_calls });
-      for (const tc of r.tool_calls.slice(0, 4)) {
-        const name = tc.function?.name || "tool";
-        const rawArgs = tc.function?.arguments || "{}";
-        const result = await runToolCall(name, rawArgs);
-        messages.push({ role: "tool", tool_call_id: tc.id, content: result });
-      }
+      // Run every tool call of this round at the same time (up to 8), then feed all results back in order.
+      const batch = r.tool_calls.slice(0, 8);
+      const batchResults = await Promise.all(
+        batch.map(async (tc) => {
+          const name = tc.function?.name || "tool";
+          const rawArgs = tc.function?.arguments || "{}";
+          const result = await runToolCall(name, rawArgs);
+          return { id: tc.id, result };
+        })
+      );
+      for (const x of batchResults) messages.push({ role: "tool", tool_call_id: x.id, content: x.result });
     }
     reply = cleanReplyText(reply);
     if (!reply) {
