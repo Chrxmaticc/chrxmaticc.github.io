@@ -1,7 +1,7 @@
 // Model gateway. Order: Kilo free models → OpenRouter → Groq → Navy → OpenAI.
 // Streams reasoning + text and repairs text-form tool calls.
 
-import { orderFreeModels, hasToolData, httpErrText, toPlainMessages } from "./aifix";
+import { orderFreeModels, hasToolData, httpErrText, toPlainMessages, keyedEndpoints } from "./aifix";
 
 export type ChatMsg =
   | { role: "system" | "user"; content: string }
@@ -491,34 +491,34 @@ interface Endpoint {
 }
 
 // Each nickname maps to a chain of models. The first few fit the nickname; the rest are fallbacks.
-const CHAINS: Record<string, { openrouter?: string; groq?: string; openai?: string; navy?: string; kiloFirst?: boolean }[]> = {
+const CHAINS: Record<string, { openrouter?: string; groq?: string; gemini?: string; openai?: string; navy?: string; kiloFirst?: boolean }[]> = {
   genius: [
-    { openrouter: "deepseek/deepseek-chat", groq: "openai/gpt-oss-120b", openai: "gpt-4.1", kiloFirst: true },
-    { openrouter: "google/gemini-2.0-flash-001", groq: "llama-3.3-70b-versatile", navy: "gpt-4.1" },
-    { kiloFirst: true },
+    { openrouter: "deepseek/deepseek-chat", groq: "openai/gpt-oss-120b", gemini: "gemini-3.8-flash", openai: "gpt-4.1", kiloFirst: true },
+    { openrouter: "google/gemini-2.0-flash-001", groq: "qwen/qwen3.8-27b", navy: "gpt-4.1" },
+    { kiloFirst: true, gemini: "gemini-3.5-flash-lite" },
   ],
   thinker: [
-    { openrouter: "deepseek/deepseek-r1", groq: "openai/gpt-oss-120b", openai: "o4-mini", kiloFirst: true },
-    { openrouter: "deepseek/deepseek-chat", navy: "gpt-4.1" },
-    { kiloFirst: true },
+    { openrouter: "deepseek/deepseek-r1", groq: "openai/gpt-oss-120b", gemini: "gemini-3.8-flash", openai: "o4-mini", kiloFirst: true },
+    { openrouter: "deepseek/deepseek-chat", groq: "qwen/qwen3.8-27b", navy: "gpt-4.1" },
+    { kiloFirst: true, gemini: "gemini-3.5-flash-lite" },
   ],
   speedster: [
-    { openrouter: "meta-llama/llama-3.3-70b-instruct", groq: "openai/gpt-oss-20b", kiloFirst: true },
-    { openrouter: "google/gemini-2.0-flash-001", navy: "gpt-4.1-mini" },
-    { kiloFirst: true },
+    { openrouter: "meta-llama/llama-3.3-70b-instruct", groq: "openai/gpt-oss-20b", gemini: "gemini-3.5-flash-lite", kiloFirst: true },
+    { openrouter: "google/gemini-2.0-flash-001", groq: "openai/gpt-oss-120b", navy: "gpt-4.1-mini" },
+    { kiloFirst: true, gemini: "gemini-3.8-flash" },
   ],
   creative: [
-    { openrouter: "qwen/qwen-2.5-72b-instruct", groq: "qwen/qwen3-32b", kiloFirst: true },
-    { openrouter: "deepseek/deepseek-chat", navy: "gpt-4.1" },
-    { kiloFirst: true },
+    { openrouter: "qwen/qwen-2.5-72b-instruct", groq: "openai/gpt-oss-120b", gemini: "gemini-3.8-flash", kiloFirst: true },
+    { openrouter: "deepseek/deepseek-chat", groq: "qwen/qwen3.8-27b", navy: "gpt-4.1" },
+    { kiloFirst: true, gemini: "gemini-3.5-flash-lite" },
   ],
   efficient: [
-    { openrouter: "google/gemini-2.0-flash-lite-001", groq: "openai/gpt-oss-20b", kiloFirst: true },
-    { kiloFirst: true },
+    { openrouter: "google/gemini-2.0-flash-lite-001", groq: "openai/gpt-oss-20b", gemini: "gemini-3.5-flash-lite", kiloFirst: true },
+    { kiloFirst: true, gemini: "gemini-3.8-flash" },
   ],
   auto: [
-    { openrouter: "deepseek/deepseek-chat", groq: "openai/gpt-70b-versatile", kiloFirst: true },
-    { kiloFirst: true },
+    { openrouter: "deepseek/deepseek-chat", groq: "openai/gpt-oss-120b", gemini: "gemini-3.8-flash", kiloFirst: true },
+    { kiloFirst: true, gemini: "gemini-3.5-flash-lite" },
   ],
 };
 
@@ -740,21 +740,13 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
 
   for (const row of chain) {
     if (endAt - Date.now() < 1500) break;
-    const eps: Endpoint[] = [];
-    if (row.kiloFirst && allow("kilo")) eps.push(...kilo);
-    if (row.openrouter && process.env.OPENROUTER_API_KEY && allow("openrouter")) {
-      eps.push({ name: "openrouter:" + row.openrouter, url: "https://openrouter.ai/api/v1/chat/completions", key: process.env.OPENROUTER_API_KEY, model: row.openrouter, headers: { "HTTP-Referer": process.env.APP_URL || "https://localhost", "X-Title": "Chromed" } });
-    }
-    if (row.groq && process.env.GROQ_API_KEY && allow("groq")) {
-      eps.push({ name: "groq:" + row.groq, url: "https://api.groq.com/openai/v1/chat/completions", key: process.env.GROQ_API_KEY, model: row.groq });
-    }
-    if (row.navy && process.env.NAVY_API_KEY && allow("navy")) {
-      eps.push({ name: "navy:" + row.navy, url: "https://api.navy/v1/chat/completions", key: process.env.NAVY_API_KEY, model: row.navy });
-    }
-    if (row.openai && process.env.OPENAI_API_KEY && allow("openai")) {
-      eps.push({ name: "openai:" + row.openai, url: "https://api.openai.com/v1/chat/completions", key: process.env.OPENAI_API_KEY, model: row.openai });
-    }
-    if (!row.kiloFirst && allow("kilo")) eps.push(...kilo.slice(0, 2));
+    // Fast free Kilo model first, then keyed providers (Groq, Gemini, ...), then the rest of the free models.
+    const eps: Endpoint[] = [
+      ...(row.kiloFirst && allow("kilo") ? kilo.slice(0, 1) : []),
+      ...keyedEndpoints(row, allow),
+      ...(!row.kiloFirst && allow("kilo") ? kilo.slice(0, 2) : []),
+      ...(row.kiloFirst && allow("kilo") ? kilo.slice(1) : []),
+    ];
 
     for (const ep of eps) {
       if (tried.has(ep.name)) continue;
@@ -788,8 +780,8 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
     }
   }
   // Providers can reject tool history: retry once as plain text.
-  if (hasToolData(opts.tools, messages)) return chat(modelKey, toPlainMessages(messages), { ...opts, tools: undefined, timeoutMs: Math.max(1000, endAt - Date.now()) });
-  throw new Error(`all models failed — ${errors.slice(0, 4).join(" | ") || "no provider keys set"}`);
+  if (hasToolData(opts.tools, messages)) return chat(modelKey, toPlainMessages(messages), { ...opts, tools: undefined, timeoutMs: Math.max(4000, endAt - Date.now()) });
+  throw new Error(errors.length ? `all models failed — ${errors.slice(0, 4).join(" | ")}` : "time ran out before any model answered");
 }
 
 /** Plain text completion (no tools). */
