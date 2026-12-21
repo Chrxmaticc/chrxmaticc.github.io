@@ -34,6 +34,8 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
   const [savingLook, setSavingLook] = useState(false);
   const [keys, setKeys] = useState<any[]>([]);
   const [keyMax, setKeyMax] = useState(5);
+  const [keyMade, setKeyMade] = useState(0);
+  const [keyLocked, setKeyLocked] = useState(false);
   const [keyMode, setKeyMode] = useState<"random" | "custom">("random");
   const [customKey, setCustomKey] = useState("");
   const [keyLabel, setKeyLabel] = useState("");
@@ -56,6 +58,8 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
         if (!alive) return;
         setKeys(d.keys || []);
         setKeyMax(Number(d.max) || 5);
+        setKeyMade(Number(d.made ?? (d.keys || []).length));
+        setKeyLocked(Boolean(d.locked));
       })
       .catch(() => {});
     return () => {
@@ -128,10 +132,18 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
         body: JSON.stringify({ mode: keyMode, custom: keyMode === "custom" ? customKey : "", label: keyLabel }),
       });
       setKeys((k) => [d.key, ...k]);
-      setNewKey(d.key.key);
+      const madeNow = Number(d.made ?? keyMade + 1);
+      const lockedNow = Boolean(d.locked);
+      setKeyMade(madeNow);
+      setKeyLocked(lockedNow);
+      setNewKey(lockedNow ? "" : d.key.key);
       setCustomKey("");
       setKeyLabel("");
-      setKeyMsg({ ok: true, text: "key made. copy it and send it to your friend." });
+      setKeyMsg(
+        lockedNow
+          ? { ok: false, text: `that was your ${keyMax}th key. all your keys are locked now and cannot be used or deleted.` }
+          : { ok: true, text: "key made. copy it and send it to your friend." }
+      );
     } catch (e: any) {
       setKeyMsg({ ok: false, text: e.message || "could not make the key" });
     } finally {
@@ -140,7 +152,7 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
   }
 
   async function deleteKey(key: string) {
-    if (!confirm(`delete ${key}?`)) return;
+    if (!confirm(`delete ${key}? this still counts toward your ${keyMax} keys for life.`)) return;
     try {
       await api("/api/keys", { method: "DELETE", body: JSON.stringify({ key }) });
       setKeys((k) => k.filter((x) => x.key !== key));
@@ -245,17 +257,22 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
         </div>
 
         <div className="card">
-          <h3><Icon name="key" size={17} /> invite keys <span className="tag">{keys.length}/{keyMax}</span></h3>
-          <div className="desc">Chromed beta is invite only. Make a key for a friend: random, or custom like <span className="mono">CHRM-HEY-ACTIVATE-THIS</span>. Every key must start with <span className="mono">CHRM-</span> to work. Each key works for one account.</div>
+          <h3><Icon name="key" size={17} /> invite keys <span className="tag">{keyMade}/{keyMax}</span></h3>
+          <div className="desc">Chromed beta is invite only. You get {keyMax} invite keys for life: deleted keys still count. Give them out slowly — when you make your {keyMax}th key, all your keys lock and stop working. Every key starts with <span className="mono">CHRM-</span> and works for one account.</div>
+          {keyLocked && (
+            <div className="setting-msg err" style={{ marginBottom: 10 }}>
+              <Icon name="alert" size={14} /> all your keys are locked. you reached the {keyMax}-key limit — locked keys cannot be used, deleted or unlocked.
+            </div>
+          )}
           <form onSubmit={makeKey}>
             <div className="rowflex" style={{ marginBottom: 10 }}>
-              <button type="button" className={`chk ${keyMode === "random" ? "on" : ""}`} onClick={() => setKeyMode("random")}><Icon name="refresh" size={13} /> random key</button>
-              <button type="button" className={`chk ${keyMode === "custom" ? "on" : ""}`} onClick={() => setKeyMode("custom")}><Icon name="edit" size={13} /> custom key</button>
+              <button type="button" className={`chk ${keyMode === "random" ? "on" : ""}`} onClick={() => setKeyMode("random")} disabled={keyLocked}><Icon name="refresh" size={13} /> random key</button>
+              <button type="button" className={`chk ${keyMode === "custom" ? "on" : ""}`} onClick={() => setKeyMode("custom")} disabled={keyLocked}><Icon name="edit" size={13} /> custom key</button>
             </div>
             {keyMode === "custom" && (
               <div className="field">
                 <label>custom key (CHRM- is added if you leave it out)</label>
-                <input className="inp mono" value={customKey} onChange={(e) => setCustomKey(e.target.value.toUpperCase())} placeholder="CHRM-HEY-ACTIVATE-THIS" maxLength={64} />
+                <input className="inp mono" value={customKey} onChange={(e) => setCustomKey(e.target.value.toUpperCase())} placeholder="CHRM-HEY-ACTIVATE-THIS" maxLength={64} disabled={keyLocked} />
               </div>
             )}
             <div className="grid2">
@@ -264,8 +281,8 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
                 <input className="inp" value={keyLabel} onChange={(e) => setKeyLabel(e.target.value)} placeholder="who is it for?" maxLength={60} />
               </div>
               <div className="field" style={{ justifyContent: "flex-end" }}>
-                <button className="btn pri" disabled={keyBusy || keys.length >= keyMax || (keyMode === "custom" && !customKey.trim())}>
-                  <Icon name="key" size={15} /> {keyBusy ? "making…" : "make key"}
+                <button className="btn pri" disabled={keyBusy || keyLocked || keyMade >= keyMax || (keyMode === "custom" && !customKey.trim())}>
+                  <Icon name="key" size={15} /> {keyBusy ? "making…" : keyLocked ? "keys locked" : "make key"}
                 </button>
               </div>
             </div>
@@ -288,11 +305,13 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
                   <div className="grow">
                     <b className="key-code">{k.key}</b>
                     <small>
-                      {k.uses > 0 ? (k.usedByEmail ? `used by ${k.usedByEmail}` : "used") : "unused"}{k.label ? ` · ${k.label}` : ""}
+                      {k.uses > 0 ? (k.usedByEmail ? `used by ${k.usedByEmail}` : "used") : k.locked ? "locked" : "unused"}{k.label ? ` · ${k.label}` : ""}
                     </small>
                   </div>
-                  <button type="button" className="btn sm" onClick={() => copyToClipboard(k.key)} title="Copy key" aria-label={`copy ${k.key}`}><Icon name="copy" size={13} /></button>
-                  {!(k.uses > 0) && (
+                  {!k.locked && (
+                    <button type="button" className="btn sm" onClick={() => copyToClipboard(k.key)} title="Copy key" aria-label={`copy ${k.key}`}><Icon name="copy" size={13} /></button>
+                  )}
+                  {!(k.uses > 0) && !k.locked && (
                     <button type="button" className="btn sm danger icon-only" onClick={() => deleteKey(k.key)} title="Delete key" aria-label={`delete ${k.key}`}><Icon name="trash" size={13} /></button>
                   )}
                 </div>
