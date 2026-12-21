@@ -83,8 +83,46 @@ export async function gh<T = any>(pathname: string, token: string, init: Request
   } catch {
     data = { message: text.slice(0, 200) };
   }
-  if (!res.ok) throw new Error(`github ${res.status}: ${data?.message || text.slice(0, 160)}`);
+  if (!res.ok) throw new GhError(res.status, `github ${res.status}: ${data?.message || text.slice(0, 160)}`);
   return data as T;
+}
+
+export class GhError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function tokenSource(token: string) {
+  return token === (process.env.GITHUB_TOKEN || "").trim()
+    ? "GITHUB_TOKEN on Vercel"
+    : "the token saved in the GitHub panel";
+}
+
+/** Turn a GitHub write 403 into a message that says what to fix. */
+async function explainWriteError(owner: string, name: string, pathname: string, branch: string, token: string, e: any): Promise<string> {
+  const raw = String(e?.message || e || "forbidden").replace(/^github \d+: /, "");
+  const src = tokenSource(token);
+  let login = "";
+  let push: boolean | undefined;
+  try {
+    const u = await gh<any>("/user", token);
+    if (u?.login) login = u.login;
+  } catch {}
+  try {
+    const r = await gh<any>(`/repos/${owner}/${name}`, token);
+    if (typeof r?.permissions?.push === "boolean") push = r.permissions.push;
+  } catch {}
+  const who = login ? `@${login}` : "the token";
+  if (/workflow/i.test(raw) && /^\.github\/workflows\//i.test(pathname)) {
+    return `github 403: ${who} (${src}) cannot change workflow files in ${owner}/${name}. Add "Workflows: Read and write" to the fine-grained token, then retry. raw: ${raw}`;
+  }
+  if (push === false) {
+    return `github 403: ${who} (${src}) can read ${owner}/${name} but has no write access. Fix the fine-grained token: Repository access = All repositories (or add ${owner}/${name}); Repository permissions = Contents: Read and write. Then retry the commit. raw: ${raw}`;
+  }
+  return `github 403: ${owner}/${name} refused the write from ${who} (${src}). Check that the fine-grained token has Contents: Read and write and that branch protection${branch ? ` on ${branch}` : ""} allows commits. raw: ${raw}`;
 }
 
 export interface Repo {
@@ -140,15 +178,21 @@ export async function writeFile(repo: string, pathname: string, content: string,
   } catch {
     // new file
   }
-  const r = await gh<any>(p, token, {
-    method: "PUT",
-    body: JSON.stringify({
-      message: message || `chore: update ${pathname} via chromed`,
-      content: Buffer.from(content, "utf8").toString("base64"),
-      ...(sha ? { sha } : {}),
-      ...(branch ? { branch } : {}),
-    }),
-  });
+  let r: any;
+  try {
+    r = await gh<any>(p, token, {
+      method: "PUT",
+      body: JSON.stringify({
+        message: message || `chore: update ${pathname} via chromed`,
+        content: Buffer.from(content, "utf8").toString("base64"),
+        ...(sha ? { sha } : {}),
+        ...(branch ? { branch } : {}),
+      }),
+    });
+  } catch (e: any) {
+    if (e?.status === 403) throw new Error(await explainWriteError(owner, name, pathname, branch, token, e));
+    throw e;
+  }
   return { commit: r.commit?.sha, url: r.commit?.html_url, path: pathname };
 }
 
@@ -174,9 +218,18 @@ export async function listIssues(repo: string, token: string) {
 
 export async function createIssue(repo: string, title: string, body: string, token: string) {
   const { owner, repo: name } = parseRepo(repo);
-  const r = await gh<any>(`/repos/${owner}/${name}/issues`, token, {
-    method: "POST",
-    body: JSON.stringify({ title, body }),
-  });
+  let r: any;
+  try {
+    r = await gh<any>(`/repos/${owner}/${name}/issues`, token, {
+      method: "POST",
+      body: JSON.stringify({ title, body }),
+    });
+  } catch (e: any) {
+    if (e?.status === 403) {
+      const raw = String(e.message || "").replace(/^github \d+: /, "");
+      throw new Error(`github 403: ${tokenSource(token)} cannot open issues in ${owner}/${name}. Give the fine-grained token Repository permission "Issues: Read and write". raw: ${raw}`);
+    }
+    throw e;
+  }
   return { number: r.number, url: r.html_url };
 }
