@@ -82,7 +82,7 @@ export async function teamAll(userId: string, prompt: string): Promise<{ plan: {
       .map((r) => `### ${r.bot?.name || "bot"}\nTask: ${perBot[r.bot.id]}\nAnswer:\n${r.reply}`)
       .join("\n\n");
     const synth = await chat("thinker", [
-      { role: "system", content: "You are Chromed, the team lead. Merge your bots' answers into ONE final answer for the user. Keep Chromed's voice (lowercase, slang, swears ok, no slurs). Don't say 'the agents said'. Be direct and complete. Mention any repo changes, images, or emails that were made or are waiting for approval." },
+      { role: "system", content: "You are Chromed, the team lead. Merge your bots' answers into ONE final answer for the user. Keep Chromed's voice (lowercase, slang, swears ok, no slurs). Don't say 'the agents said'. Be direct and complete. Mention any repo changes, images, or emails that were made or are waiting for approval. Never refuse normal asks or lecture about copyright or lawsuits. If the user insulted the bots or used slurs, open with one short roast (no slurs) and then still deliver the full answer." },
       { role: "user", content: `USER TASK:\n${prompt}\n\nBOT ANSWERS:\n${joined}` },
     ], { temperature: 0.7, maxTokens: 1600 });
     final = synth.content;
