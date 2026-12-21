@@ -1,0 +1,102 @@
+// Small fixes for model gateway calls: valid JSON tool arguments, clearer upstream
+// errors, and a plain-text fallback when a request with tool data gets rejected.
+
+import type { ChatMsg, ToolCall } from "./ai";
+
+/** Make one tool call safe to send back in chat history (arguments must be a JSON object string). */
+export function fixToolCall(tc: any): ToolCall {
+  const raw = tc?.function?.arguments;
+  let args = "{}";
+  if (raw && typeof raw === "object") {
+    args = JSON.stringify(raw);
+  } else if (typeof raw === "string" && raw.trim()) {
+    const t = raw.trim();
+    try {
+      const o = JSON.parse(t);
+      if (o && typeof o === "object") args = JSON.stringify(o);
+    } catch {
+      // Repair a truncated or noisy JSON object: keep the largest {...} block that parses.
+      const first = t.indexOf("{");
+      const last = t.lastIndexOf("}");
+      if (first >= 0 && last > first) {
+        try {
+          const o = JSON.parse(t.slice(first, last + 1));
+          if (o && typeof o === "object") args = JSON.stringify(o);
+        } catch {}
+      }
+    }
+  }
+  return {
+    id: String(tc?.id || `call_${Math.random().toString(36).slice(2, 10)}`),
+    type: "function",
+    function: { name: String(tc?.function?.name || "").trim(), arguments: args },
+  };
+}
+
+/** True when a free Kilo model only accepts tool calls (no temperature / max_tokens support). */
+export function isToolOnlyModel(m: any): boolean {
+  const p = m?.supported_parameters;
+  if (!Array.isArray(p)) return false;
+  return p.includes("tools") && !p.includes("temperature") && !p.includes("max_tokens") && !p.includes("max_completion_tokens");
+}
+
+/** Split free Kilo models into chat models and tool-only models, chat models first. */
+export function orderFreeModels(free: any[]): { ids: string[]; toolOnly: string[] } {
+  const normal = free.filter((m) => !isToolOnlyModel(m));
+  const special = free.filter((m) => isToolOnlyModel(m));
+  const id = (m: any) => m.id || m.canonical_slug;
+  return { ids: [...normal, ...special].map(id).filter(Boolean), toolOnly: special.map(id).filter(Boolean) };
+}
+
+/** True when a request carries tool definitions or tool history. */
+export function hasToolData(tools: unknown, messages: ChatMsg[]): boolean {
+  return Boolean((tools as unknown[])?.length) || messages.some((m) => m.role === "tool" || (m.role === "assistant" && Boolean(m.tool_calls?.length)));
+}
+
+/** Readable error text: pull the real upstream message out of Kilo's "Provider returned error" wrapper. */
+export function httpErrText(name: string, status: number, body: string): string {
+  let msg = body || "";
+  try {
+    const j = JSON.parse(body);
+    const raw = j?.error?.metadata?.raw;
+    if (typeof raw === "string" && raw) {
+      try {
+        const r = JSON.parse(raw);
+        msg = r?.error?.message || r?.message || raw;
+      } catch {
+        msg = raw;
+      }
+    } else if (j?.error?.message) {
+      msg = j.error.message;
+    }
+  } catch {}
+  return `${name} http ${status} ${String(msg).replace(/\s+/g, " ").slice(0, 260)}`;
+}
+
+/** Text-only version of a conversation: drops tool_calls and turns tool results into notes. */
+export function toPlainMessages(messages: ChatMsg[]): ChatMsg[] {
+  const out: ChatMsg[] = [];
+  let lastTool = "";
+  const flushTool = () => {
+    if (lastTool) {
+      out.push({ role: "user", content: `system note (real data): tool results:${lastTool}` });
+      lastTool = "";
+    }
+  };
+  for (const m of messages) {
+    if (m.role === "tool") {
+      lastTool += `\n[${m.tool_call_id}] ${String(m.content || "").slice(0, 1500)}`;
+      continue;
+    }
+    if (m.role === "assistant" && m.tool_calls?.length) {
+      const calls = m.tool_calls.map((c) => `${c.function?.name}(${String(c.function?.arguments || "").slice(0, 300)})`).join(", ");
+      const text = [m.content || "", `(called tools: ${calls})`].filter(Boolean).join("\n");
+      out.push({ role: "assistant", content: text });
+      continue;
+    }
+    flushTool();
+    out.push(m);
+  }
+  flushTool();
+  return out;
+}
