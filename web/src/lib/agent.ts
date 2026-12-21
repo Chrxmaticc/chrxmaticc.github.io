@@ -420,8 +420,32 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     }
     reply = cleanReplyText(reply);
     if (!reply) {
-      reply = streamedText.trim() || lastAssistantText || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "") || fallbackReply(steps);
+      reply = streamedText.trim() || lastAssistantText || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "");
     }
+    if (!reply && steps.length && timeLeft() > 4000) {
+      // Tools ran but the model wrote no words. Ask once more for a plain text reply (no tools) so the chat is never left silent.
+      messages.push({
+        role: "user",
+        content:
+          "system note (not a new request): you already ran the tools above and their results are in the tool messages. write your short reply to the user now in character, lowercase, about what you found or did. do not call tools.",
+      });
+      try {
+        const r = await chat(modelKey, messages, {
+          temperature: 0.75,
+          maxTokens: 600,
+          tools: undefined,
+          signal: opts.signal,
+          timeoutMs: Math.max(5000, timeLeft()),
+        });
+        const t = cleanReplyText(r.content);
+        if (t) {
+          reply = t;
+          streamedText = t;
+          emit?.({ type: "text", delta: t });
+        }
+      } catch {}
+    }
+    if (!reply) reply = (repoPrefetched ? repoReplyFrom(repoPrefetched) : "") || fallbackReply(steps);
   } catch (e: any) {
     error = e?.message || "run failed";
     // Keep whatever real text was already streamed instead of replacing it with an error line.
