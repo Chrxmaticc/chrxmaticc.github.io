@@ -9,6 +9,7 @@ import { findRepoToolDef, runFindSiteRepo } from "./findrepo";
 import { col, get, insert, list, update, setSetting, getSetting } from "./store";
 import { getAutoApprove, getProfile } from "./settings";
 import { findLearned, getLearning, learningNote } from "./feedback";
+import { looksLikeActionPromise, looksLikeEditAsk, looksLikeClaimDone, actionNudge, SIDE_EFFECT_TOOL_RE } from "./actionguard";
 
 export interface BotDoc {
   id: string;
@@ -190,8 +191,8 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const bot = (await get(bots, botId)) as BotDoc | null;
   if (!bot) throw new Error("bot not found");
   const maxSteps = opts.maxSteps ?? 8;
-  // The discord, clone_website and find_site_repo tools are always on so existing bots get the bridge, website copying and repo finding too.
-  const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo"])];
+  // discord, clone_website, find_site_repo and repo_write_file are always on so existing bots get the bridge, website copying, repo finding and file edits too (repo writes still wait for approval unless auto-approve is on).
+  const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file"])];
   const [mem, ghSetting, autoApprove, profile, learning] = await Promise.all([
     getSetting<any>(userId, "memory:owner", null),
     getSetting<any>(userId, "github", null),
@@ -232,6 +233,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       "When you use a tool, never paste raw JSON to the user. Summarize in your own voice.",
       "Always write a short message to the user in the same turn as your tool calls: one casual sentence in your own voice about what you are about to do or what you just found. Never send a turn with only tool calls and no words.",
       "Make tool calls only through the real tool call system. Never type fake tool tags like <tool_call>, <tool call>, <tool arg cmd> or raw JSON tool objects in your reply text. If you feel the urge to write a tag, call the tool instead.",
+      "Never end a turn with just a promise like 'let me edit the file' or 'i'll update it'. If the user asked for a change, call the tool in the same turn and answer only after the tool result comes back. Do not say something is done until a tool result shows it is done. To edit a repo file: repo_read_file for the current content, then repo_write_file with the full new content and a commit message.",
       "If the user asked you to run a command, send email, or change repo files, do it with tools.",
       `Approval settings: email auto-approve is ${autoApprove.email ? "ON (send at once, no approval step)" : "OFF (email waits for the user's OK)"}. Repo changes auto-approve is ${autoApprove.repo ? "ON (commit and open issues at once)" : "OFF (repo changes wait for the user's OK)"}. When a tool returns pending_approval, tell the user it is waiting in the Approvals list. Never claim an action ran when it is only pending.`,
       bot.instruction ? `Your standing job: ${bot.instruction}` : "",
@@ -267,6 +269,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   let error: string | undefined;
   let thinking = "";
   let refusalRetried = false;
+  let actionNudges = 0;
   // On prompts that often trigger a reflex refusal, hold streamed text back until the reply is checked.
   let textHeld = Boolean(emit) && REFUSAL_HINT_RE.test(userText);
   let heldText = "";
@@ -415,6 +418,22 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
             messages.push({ role: "user", content: REFUSAL_NUDGE });
             continue;
           }
+        }
+        // The model only narrated an action (or claimed it was done) without calling a tool.
+        // Send the text, nudge it back to tool calling and keep the loop going (max 2 nudges).
+        const noWriteYet = !steps.some((s) => SIDE_EFFECT_TOOL_RE.test(s.tool));
+        const promised = looksLikeActionPromise(cleaned);
+        const claimed = !promised && noWriteYet && looksLikeEditAsk(userText) && looksLikeClaimDone(cleaned);
+        if (!lastTry && actionNudges < 2 && (promised || claimed)) {
+          actionNudges += 1;
+          releaseHeld();
+          messages.push({ role: "assistant", content: r.content || "" });
+          messages.push({
+            role: "user",
+            content: actionNudge({ tools: tools.map((t) => t.function.name), editTools: allow.includes("repo_write_file"), claimedDone: claimed }),
+          });
+          stepBudget += 1;
+          continue;
         }
         releaseHeld();
         reply = cleaned;
