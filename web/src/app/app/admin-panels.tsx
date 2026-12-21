@@ -1,6 +1,6 @@
 "use client";
 
-// Side panels: bots, approvals, activity, GitHub, email, memory, settings and the status strip.
+// Side panels: bots, approvals, activity, GitHub, email, memory, plus shared switch and the status strip.
 
 import React, { useCallback, useEffect, useState } from "react";
 import { MODE_LIST, MODEL_LIST } from "@/lib/personality";
@@ -647,103 +647,6 @@ export function Switch({ checked, onChange, disabled, label }: { checked: boolea
     >
       <span className="switch-knob" />
     </button>
-  );
-}
-
-export function SettingsPanel({ status, refreshStatus }: { status: any; refreshStatus: () => Promise<any> }) {
-  const [auto, setAuto] = useState<{ email: boolean; repo: boolean }>({
-    email: Boolean(status?.autoApprove?.email),
-    repo: Boolean(status?.autoApprove?.repo),
-  });
-  const [saving, setSaving] = useState("");
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    api("/api/settings")
-      .then((d) => {
-        if (alive && d.autoApprove) setAuto({ email: Boolean(d.autoApprove.email), repo: Boolean(d.autoApprove.repo) });
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
-
-  async function toggle(key: "email" | "repo", value: boolean) {
-    const prev = auto;
-    const next = { ...auto, [key]: value };
-    setAuto(next);
-    setSaving(key);
-    setMsg(null);
-    try {
-      const d = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ autoApprove: { [key]: value } }) });
-      const a = d.autoApprove || next;
-      setAuto({ email: Boolean(a.email), repo: Boolean(a.repo) });
-      setMsg({ ok: true, text: key === "email" ? `email auto-approve is now ${value ? "on" : "off"}` : `repo auto-approve is now ${value ? "on" : "off"}` });
-      await refreshStatus();
-    } catch (e: any) {
-      setAuto(prev);
-      setMsg({ ok: false, text: e.message || "could not save" });
-    } finally {
-      setSaving("");
-    }
-  }
-
-  const autoCount = (auto.email ? 1 : 0) + (auto.repo ? 1 : 0);
-
-  return (
-    <div className="page">
-      <div className="page-inner">
-        <h2>Settings</h2>
-        <p className="lead">Decide what your bots can do alone, and what needs your OK first.</p>
-
-        <div className="card settings-card">
-          <h3><Icon name="shield" size={17} /> auto-approve actions</h3>
-          <div className="desc">When a switch is on, that action runs at once with no approval step. When it is off, the action waits in Approvals. {autoCount === 2 ? "Right now every gated action is fully automatic." : autoCount === 1 ? "One action is automatic, the other asks first." : "Right now every gated action asks you first."}</div>
-
-          <div className="setting-row">
-            <span className="setting-ico"><Icon name="mail" size={18} /></span>
-            <div className="setting-main">
-              <b>email sends</b>
-              <p>When on, a bot&apos;s <span className="mono">send_email</span> tool sends through Resend right away. When off, the draft waits for your OK. {status?.features?.emailSend ? "" : "Resend is not set up yet, so email cannot send either way."}</p>
-            </div>
-            <div className="setting-side">
-              <span className={`state-tag ${auto.email ? "on" : ""}`}>{auto.email ? "auto" : "ask first"}</span>
-              <Switch checked={auto.email} onChange={(v) => toggle("email", v)} disabled={saving === "email"} label="Auto-approve email sends" />
-            </div>
-          </div>
-
-          <div className="setting-row">
-            <span className="setting-ico"><Icon name="gitBranch" size={18} /></span>
-            <div className="setting-main">
-              <b>repo changes</b>
-              <p>When on, bots commit files and open issues on your connected GitHub repo at once. When off, every commit and issue lands in Approvals first.</p>
-            </div>
-            <div className="setting-side">
-              <span className={`state-tag ${auto.repo ? "on" : ""}`}>{auto.repo ? "auto" : "ask first"}</span>
-              <Switch checked={auto.repo} onChange={(v) => toggle("repo", v)} disabled={saving === "repo"} label="Auto-approve repo changes" />
-            </div>
-          </div>
-
-          {msg && <div className={`setting-msg ${msg.ok ? "" : "err"}`}><Icon name={msg.ok ? "check" : "alert"} size={14} /> {msg.text}</div>}
-        </div>
-
-        <div className="card">
-          <h3><Icon name="command" size={17} /> keyboard and chatbox</h3>
-          <div className="keys-grid">
-            <div><span><kbd>enter</kbd></span><small>send the prompt</small></div>
-            <div><span><kbd>shift</kbd> + <kbd>enter</kbd></span><small>new line</small></div>
-            <div><span><kbd>ctrl</kbd> + <kbd>k</kbd></span><small>focus the chatbox</small></div>
-            <div><span><kbd>/</kbd></span><small>slash commands (when not typing)</small></div>
-            <div><span><kbd>@</kbd></span><small>mention a bot and switch to it</small></div>
-            <div><span><kbd>tab</kbd></span><small>take the first palette pick</small></div>
-            <div><span><kbd>esc</kbd></span><small>close a menu, or stop generating</small></div>
-            <div><span>drop files</span><small>attach up to 4 text or code files</small></div>
-          </div>
-        </div>
-
-        <StatusStrip status={status} />
-      </div>
-    </div>
   );
 }
 
