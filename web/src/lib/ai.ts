@@ -1,7 +1,5 @@
 // Model gateway. Order: Kilo free models → OpenRouter → Groq → Navy → OpenAI.
-// Kilo is the same free gateway the Discord bot uses and needs no key.
-// Supports streaming (live reasoning + text) and repairs text-form tool calls
-// that some free models print as tags like <tool_call> or <tool arg cmd>.
+// Streams reasoning + text and repairs text-form tool calls.
 
 import { orderFreeModels, hasToolData, httpErrText, toPlainMessages } from "./aifix";
 
@@ -42,7 +40,6 @@ const UA =
 
 const KILO_URL = "https://api.kilo.ai/api/gateway/chat/completions";
 const KILO_MODELS_URL = "https://kilo.ai/api/gateway/models";
-// Checked against https://kilo.ai/api/gateway/models. Replace a model here when Kilo removes it.
 const KILO_FALLBACK = ["kilo-auto/free", "nvidia/nemotron-3.5-super-vl:free"];
 
 type KiloCache = { ids: string[]; at: number; toolOnly?: string[] };
@@ -63,6 +60,9 @@ async function kiloModels(): Promise<string[]> {
         .filter((m) => m?.isFree === true && (!m.supported_parameters || m.supported_parameters.includes("tools")))
         .sort((a, b) => (a.preferredIndex ?? 99) - (b.preferredIndex ?? 99));
       const pick = orderFreeModels(free);
+      // Fast tool-call models first.
+      const first = ["reflection/beam-contributor", "kilo-auto/free", "openrouter/free"];
+      pick.ids.sort((a, b) => (first.indexOf(a) + 1 || 99) - (first.indexOf(b) + 1 || 99));
       if (pick.ids.length) {
         kiloCache.ids = [...new Set([...pick.ids.slice(0, 4), ...KILO_FALLBACK])];
         kiloCache.toolOnly = pick.toolOnly;
@@ -733,10 +733,13 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
   const kilo = await kiloEndpoints();
   const errors: string[] = [];
   const tried = new Set<string>();
+  // Overall deadline for all providers this call.
+  const endAt = Date.now() + (opts.timeoutMs ?? 45000);
   const allow = (p: string) => !opts.only || opts.only.includes(p);
   const wantStream = opts.stream && (opts.stream.onReasoning || opts.stream.onContent) ? opts.stream : null;
 
   for (const row of chain) {
+    if (endAt - Date.now() < 1500) break;
     const eps: Endpoint[] = [];
     if (row.kiloFirst && allow("kilo")) eps.push(...kilo);
     if (row.openrouter && process.env.OPENROUTER_API_KEY && allow("openrouter")) {
@@ -755,6 +758,8 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
 
     for (const ep of eps) {
       if (tried.has(ep.name)) continue;
+      const left = endAt - Date.now();
+      if (left < 1500) break;
       tried.add(ep.name);
       if (!opts.tools?.length && (kiloCache.toolOnly || []).includes(ep.model)) continue;
       let sent = 0;
@@ -771,19 +776,19 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
           }
         : null;
       try {
-        const base: EndpointOpts = { temperature, maxTokens, tools: opts.tools, signal: opts.signal, timeoutMs: opts.timeoutMs };
+        const base: EndpointOpts = { temperature, maxTokens, tools: opts.tools, signal: opts.signal, timeoutMs: Math.min(left, ep.name.startsWith("kilo:") ? 15000 : 25000) };
         if (stream) return await tryEndpointStream(ep, messages, { ...base, stream });
         return await tryEndpoint(ep, messages, base);
       } catch (e: any) {
         if (opts.signal?.aborted) throw e;
-        // A provider died after it already streamed some text: tell the UI to clear that partial text before the next model starts.
+        // Provider died mid-stream: clear its partial text before the next one.
         if (stream && sent > 0) wantStream?.onReset?.();
         errors.push(e?.message || String(e));
       }
     }
   }
   // Providers can reject tool history: retry once as plain text.
-  if (hasToolData(opts.tools, messages)) return chat(modelKey, toPlainMessages(messages), { ...opts, tools: undefined });
+  if (hasToolData(opts.tools, messages)) return chat(modelKey, toPlainMessages(messages), { ...opts, tools: undefined, timeoutMs: Math.max(1000, endAt - Date.now()) });
   throw new Error(`all models failed — ${errors.slice(0, 4).join(" | ") || "no provider keys set"}`);
 }
 
