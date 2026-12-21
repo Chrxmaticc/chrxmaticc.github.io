@@ -9,6 +9,7 @@ import { webSearch, fetchUrl, isBlockedHost } from "./search";
 import { imageUrl } from "./ai";
 import { col, get, insert, update, getSetting, setSetting } from "./store";
 import { spotifyControl, type SpotifyAction } from "./spotify";
+import { callBridge, getDiscordLink } from "./discord";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -473,6 +474,126 @@ const TOOLS: Tool[] = [
       return await spotifyControl(ctx.userId, action, args.query ? String(args.query) : undefined);
     },
   },
+  {
+    name: "discord",
+    description:
+      "Use the user's linked Discord bot (Chrxmee/Chromed) and the servers it is in, as the user's linked Discord account. " +
+      "Read actions: 'check' looks up a Discord invite link (invite) or server name (server) and says if the bot is already in that server, if the user's linked account is in it and if that account is an administrator; " +
+      "'overview' shows one server's channels and roles; 'channels', 'roles', 'members' (query) and 'read_messages' (channel) read server info; 'my_servers' lists servers the linked account shares with the bot and which ones they admin. " +
+      "'dm' sends a direct message (target: 'me' = the linked user, or a username/mention/id; message: the text). " +
+      "Server changes (they only run when the linked account has the Administrator role or owns the server): " +
+      "'send_message' (channel, content), 'create_channel' (name, type, category, topic), 'edit_channel' (channel, name, topic, slowmode...), 'move_channel' (channel, under/above), 'delete_channel', 'set_channel_permissions', " +
+      "'create_role' (name, color, permissions), 'edit_role', 'delete_role', 'assign_role' (user, role, action add/remove), 'moderate_member' (user, action kick/ban/unban/timeout/untimeout, reason, duration), " +
+      "'set_nickname', 'edit_server', 'create_invite', 'create_thread', 'purge_messages'. " +
+      "If the user shares a server invite and asks to check it out, use 'check' first. If check says bot_in_server is false, give the user the add_bot_url so they can add the bot. " +
+      "Never claim something worked unless the result says ok:true. If the result says not_admin or no_discord_linked, explain that to the user.",
+    parameters: obj(
+      {
+        action: {
+          type: "string",
+          enum: [
+            "check", "overview", "channels", "roles", "members", "read_messages", "my_servers", "dm",
+            "send_message", "create_channel", "edit_channel", "move_channel", "delete_channel", "set_channel_permissions",
+            "create_role", "edit_role", "delete_role", "assign_role", "moderate_member", "set_nickname", "edit_server",
+            "create_invite", "create_thread", "purge_messages",
+          ],
+        },
+        invite: { type: "string", description: "Discord invite link or code, e.g. https://discord.gg/abc123" },
+        server: { type: "string", description: "server name or id when there is no invite" },
+        channel: { type: "string", description: "channel name, #name or id" },
+        query: { type: "string", description: "member search text" },
+        limit: { type: "number", description: "how many items to return (members or messages)" },
+        target: { type: "string", description: "for dm: 'me' = the linked user, or a username/mention/id; for set_channel_permissions: role, member or @everyone" },
+        message: { type: "string", description: "the text to send for dm" },
+        content: { type: "string", description: "the text to send for send_message" },
+        name: { type: "string", description: "channel, role or server name" },
+        type: { type: "string", description: "channel type: text, voice, category, announcement, stage or forum" },
+        category: { type: "string" },
+        topic: { type: "string" },
+        nsfw: { type: "boolean" },
+        slowmode: { type: "number" },
+        user_limit: { type: "number" },
+        bitrate: { type: "number" },
+        position: { type: "number" },
+        under: { type: "string" },
+        above: { type: "string" },
+        reason: { type: "string" },
+        allow: { type: "array", items: { type: "string" }, description: "permission names to allow" },
+        deny: { type: "array", items: { type: "string" }, description: "permission names to deny" },
+        clear: { type: "boolean", description: "true removes the overwrite" },
+        color: { type: "string", description: "role color, hex like #ff0000 or a color name" },
+        hoist: { type: "boolean" },
+        mentionable: { type: "boolean" },
+        permissions: { type: "array", items: { type: "string" } },
+        add_permissions: { type: "array", items: { type: "string" } },
+        remove_permissions: { type: "array", items: { type: "string" } },
+        role: { type: "string", description: "role name or id" },
+        user: { type: "string", description: "member username, display name, mention or id" },
+        nickname: { type: "string" },
+        icon_url: { type: "string" },
+        afk_channel: { type: "string" },
+        system_channel: { type: "string" },
+        max_age_hours: { type: "number" },
+        max_uses: { type: "number" },
+        count: { type: "number" },
+        duration: { type: "string", description: "for timeout, e.g. 30m, 2h, 1d" },
+      },
+      ["action"]
+    ),
+    async run(args, ctx) {
+      const link = await getDiscordLink(ctx.userId);
+      if (!link?.id) {
+        return {
+          ok: false,
+          error: "no_discord_linked",
+          message:
+            "the user has not linked a Discord account yet. tell them: open Apps in Chromed, press Connect Discord, then run the /link command with the code in Discord (it works in any server or in a DM with the Chromed bot).",
+        };
+      }
+      const action = String(args.action || "").trim();
+      const actor = link.id;
+      const READ = new Set(["check", "overview", "channels", "roles", "members", "read_messages", "my_servers"]);
+      if (action === "dm") {
+        const message = String(args.message || args.content || "").trim();
+        if (!message) return { ok: false, error: "empty_message", message: "write what to say in the DM (message)." };
+        return await callBridge("dm", { actor, target: String(args.target || "me"), message });
+      }
+      let invite = String(args.invite || "").trim();
+      let server = String(args.server || "").trim();
+      // Follow-ups like "now make a channel called bot-test" reuse the last server looked at.
+      if (action !== "my_servers" && !invite && !server) {
+        const last = await getSetting<{ invite?: string; server?: string } | null>(ctx.userId, "discordServer", null);
+        if (last?.invite) invite = last.invite;
+        else if (last?.server) server = last.server;
+      }
+      const call = async (act: string, payload: Record<string, unknown>) => {
+        const out = await callBridge(act, payload);
+        if (out?.ok && act !== "my_servers" && (invite || server)) {
+          await setSetting(ctx.userId, "discordServer", {
+            ...(invite ? { invite } : {}),
+            ...(server ? { server } : {}),
+            at: Date.now(),
+          }).catch(() => {});
+        }
+        return out;
+      };
+      if (READ.has(action)) {
+        const payload: Record<string, unknown> = { actor };
+        if (invite) payload.invite = invite;
+        if (server) payload.server = server;
+        for (const k of ["channel", "query", "limit"]) {
+          if (args[k] !== undefined && args[k] !== "") payload[k] = args[k];
+        }
+        return await call(action, payload);
+      }
+      // Server changes: forward the tool args to the bot's admin agent tools.
+      const a: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(args)) {
+        if (!["action", "invite", "server"].includes(k) && v !== undefined && v !== "") a[k] = v;
+      }
+      return await call(action, { actor, ...(invite ? { invite } : {}), ...(server ? { server } : {}), args: a });
+    },
+  },
 ];
 
 export const ALL_TOOL_NAMES = TOOLS.map((t) => t.name);
@@ -487,6 +608,7 @@ export const DEFAULT_TOOL_NAMES = [
   "calculator",
   "http_request",
   "spotify",
+  "discord",
   "repo_tree",
   "repo_read_file",
   "remember",

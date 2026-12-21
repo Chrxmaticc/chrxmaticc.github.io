@@ -76,7 +76,8 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const bot = (await get(bots, botId)) as BotDoc | null;
   if (!bot) throw new Error("bot not found");
   const maxSteps = opts.maxSteps ?? 5;
-  const allow = bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES];
+  // The discord tool is always on so existing bots get the website <-> Discord bridge too.
+  const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord"])];
   const [mem, ghSetting, autoApprove, profile, learning] = await Promise.all([
     getSetting<any>(userId, "memory:owner", null),
     getSetting<any>(userId, "github", null),
@@ -104,6 +105,8 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       nameLine,
       learnNote,
       "You can control the user's Spotify with the spotify tool (status, play, pause, next, previous, play_query, search) when it is connected.",
+      "The user's Discord bot is connected through the discord tool as their linked Discord account. If they share a Discord invite link (like \"hey, check out https://discord.gg/...\") or ask you to look at a server, call discord with action 'check' and the invite. The bot must already be in that server. If check says bot_in_server is false, give the user the add_bot_url so they can add the bot, then ask them to try again. Use 'overview', 'channels', 'roles', 'members', 'read_messages' or 'my_servers' to look around. After you look at a server, follow-up orders like \"now make a channel called bot-test\" use that same server automatically, so you can leave invite/server out. Use the server change actions (send_message, create_channel, edit_channel, move_channel, delete_channel, set_channel_permissions, create_role, edit_role, delete_role, assign_role, moderate_member, set_nickname, edit_server, create_invite, create_thread, purge_messages) only when the user asks for that change; they run only when the linked account is an administrator or the owner of that server. If a result says not_admin, tell the user they need the Administrator role in that server.",
+      "To message someone on Discord (for example \"dm me and say hi\"), use the discord tool with action 'dm' and target 'me', and write a natural human message in message: short, casual, in character. If a result has ok:false, tell the user the message it gives. Never claim a Discord action worked unless the result says ok:true.",
       "When you use a tool, never paste raw JSON to the user. Summarize in your own voice.",
       "If the user asked you to run a command, send email, or change repo files, do it with tools.",
       `Approval settings: email auto-approve is ${autoApprove.email ? "ON (send at once, no approval step)" : "OFF (email waits for the user's OK)"}. Repo changes auto-approve is ${autoApprove.repo ? "ON (commit and open issues at once)" : "OFF (repo changes wait for the user's OK)"}. When a tool returns pending_approval, tell the user it is waiting in the Approvals list. Never claim an action ran when it is only pending.`,

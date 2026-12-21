@@ -4,6 +4,7 @@ import { getSetting } from "@/lib/store";
 import { getAppearance, getAutoApprove, getProfile } from "@/lib/settings";
 import { adminEnabled } from "@/lib/admin";
 import { spotifyConfigured } from "@/lib/spotify";
+import { botConfigured } from "@/lib/discord";
 import { isFineGrainedPat } from "@/lib/github";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +27,7 @@ export async function GET() {
       database: Boolean(process.env.DATABASE_URL),
       cron: true,
       spotify: spotifyConfigured(),
+      discord: botConfigured(),
       admin: adminEnabled(),
     },
   };

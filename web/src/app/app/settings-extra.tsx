@@ -329,6 +329,11 @@ export function AppsPanel({ status }: { status: any }) {
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [q, setQ] = useState("");
+  const [dc, setDc] = useState<any>(null);
+  const [dcBusy, setDcBusy] = useState("");
+  const [dcErr, setDcErr] = useState("");
+  const [dcMsg, setDcMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [linkCode, setLinkCode] = useState<{ code: string; command: string; minutes: number } | null>(null);
 
   const load = React.useCallback(async () => {
     try {
@@ -340,11 +345,55 @@ export function AppsPanel({ status }: { status: any }) {
     }
   }, []);
 
+  const loadDiscord = React.useCallback(async () => {
+    try {
+      const d = await api("/api/discord");
+      setDc(d);
+      setDcErr("");
+    } catch (e: any) {
+      setDcErr(e.message || "could not load discord");
+    }
+  }, []);
+
   useEffect(() => {
     load();
     const t = setInterval(load, 8000);
     return () => clearInterval(t);
   }, [load]);
+
+  useEffect(() => {
+    loadDiscord();
+    const t = setInterval(loadDiscord, 30000);
+    return () => clearInterval(t);
+  }, [loadDiscord]);
+
+  async function dcAct(action: string) {
+    if (dcBusy) return;
+    setDcBusy(action);
+    setDcErr("");
+    setDcMsg(null);
+    try {
+      if (action === "unlink") {
+        await api("/api/discord", { method: "POST", body: JSON.stringify({ action: "unlink" }) });
+        setLinkCode(null);
+        setDcMsg({ ok: true, text: "Discord disconnected." });
+        await loadDiscord();
+        return;
+      }
+      const d = await api("/api/discord", { method: "POST", body: JSON.stringify({ action }) });
+      if (action === "code") {
+        setLinkCode({ code: d.code, command: d.command, minutes: Number(d.minutes) || 15 });
+        setDcMsg({ ok: true, text: "code made. run the command in Discord within 15 minutes." });
+      } else if (action === "hi") {
+        setDcMsg(d.ok ? { ok: true, text: "sent. check your Discord DMs." } : { ok: false, text: d.message || "could not send the DM" });
+      }
+      await loadDiscord();
+    } catch (e: any) {
+      setDcErr(e.message || "discord action failed");
+    } finally {
+      setDcBusy("");
+    }
+  }
 
   async function act(action: string) {
     if (busy) return;
@@ -376,12 +425,73 @@ export function AppsPanel({ status }: { status: any }) {
   const configured = Boolean(info?.configured);
   const connected = Boolean(info?.connected);
   const pb = info?.playback;
+  const dcConfigured = Boolean(dc?.configured);
+  const dcLinked = dc?.linked || null;
+  const codeBox = linkCode ? (
+    <div className="item" style={{ marginTop: 12 }}>
+      <span className="appr-ico"><Icon name="key" size={16} /></span>
+      <div className="grow">
+        <b className="key-code">{linkCode.command}</b>
+        <small>in Discord, run this slash command in any server or in a DM with the Chromed bot. it works for {linkCode.minutes} minutes.</small>
+      </div>
+      <button type="button" className="btn sm" onClick={() => copyToClipboard(linkCode.command)}><Icon name="copy" size={13} /> copy</button>
+    </div>
+  ) : null;
 
   return (
     <div className="page">
       <div className="page-inner">
         <h2>Apps</h2>
-        <p className="lead">Connect apps so chromed can control them for you. Spotify is here now: ask a bot to play, pause or skip a song, or use the buttons below.</p>
+        <p className="lead">Connect apps so chromed can control them for you. Discord is here now: link your Discord account, then say &quot;hey, check out https://discord.gg/...&quot; or &quot;dm me and say hi&quot; in chat. Spotify is here too: ask a bot to play, pause or skip a song, or use the buttons below.</p>
+
+        <div className="card">
+          <h3><Icon name="chat" size={17} /> Discord {dcLinked && <span className="state-tag on">linked</span>}</h3>
+          {!dc && !dcErr && <div className="desc">loading…</div>}
+          {dc && !dcConfigured && (
+            <div className="desc" style={{ marginBottom: 0 }}>
+              The Discord bot bridge is not set up on this server yet. On Vercel add <span className="mono">DISCORD_BOT_URL</span> (the bot&apos;s public base URL, where <span className="mono">/stats</span> answers) and <span className="mono">DISCORD_BRIDGE_SECRET</span> (any long random string). On the bot host add the same <span className="mono">DISCORD_BRIDGE_SECRET</span> and <span className="mono">CHROMED_WEB_URL</span> (this site&apos;s URL), then restart the bot.
+            </div>
+          )}
+          {dc && dcConfigured && (
+            <>
+              <div className="desc">Link your Discord account so Chromed can look at servers with you and act for you. Bots can check out a server the bot is already in. Admin commands only run when your linked account has the Administrator role in that server.</div>
+              <div className="desc" style={{ marginBottom: 10 }}>
+                bot: {dc.bot?.online ? <>online as <b>{dc.bot.username || dc.bot.name || "bot"}</b>{dc.bot.servers != null ? ` · in ${dc.bot.servers} server(s)` : ""}</> : <span className="err">{dc.bot?.error || "offline"}</span>}
+              </div>
+              {!dcLinked && (
+                <>
+                  <div className="rowflex">
+                    <button type="button" className="btn pri" onClick={() => dcAct("code")} disabled={Boolean(dcBusy)}>
+                      <Icon name="chat" size={15} /> {dcBusy === "code" ? "making code…" : linkCode ? "make a new code" : "connect Discord"}
+                    </button>
+                  </div>
+                  {codeBox}
+                </>
+              )}
+              {dcLinked && (
+                <>
+                  <div className="item" style={{ marginBottom: 10 }}>
+                    {dcLinked.avatar ? <img src={dcLinked.avatar} alt="" className="av" /> : <span className="appr-ico"><Icon name="chat" size={16} /></span>}
+                    <div className="grow">
+                      <b>@{dcLinked.username}</b>
+                      <small>
+                        linked to your Chromed account{dcLinked.globalName ? ` · ${dcLinked.globalName}` : ""}. ask in chat: &quot;hey, check out https://discord.gg/...&quot; or &quot;dm me and say hi&quot;.
+                      </small>
+                    </div>
+                  </div>
+                  <div className="rowflex">
+                    <button type="button" className="btn sm" onClick={() => dcAct("hi")} disabled={Boolean(dcBusy)}><Icon name="chat" size={14} /> {dcBusy === "hi" ? "sending…" : "say hi in DM"}</button>
+                    <button type="button" className="btn sm" onClick={() => dcAct("code")} disabled={Boolean(dcBusy)}><Icon name="refresh" size={14} /> relink</button>
+                    <button type="button" className="btn sm" onClick={() => dcAct("unlink")} disabled={Boolean(dcBusy)}><Icon name="x" size={14} /> disconnect</button>
+                  </div>
+                  {codeBox}
+                </>
+              )}
+            </>
+          )}
+          {dcErr && <p className="err" style={{ marginTop: 10 }}><Icon name="alert" size={13} /> {dcErr}</p>}
+          {dcMsg && <p className={dcMsg.ok ? "" : "err"} style={{ marginTop: 10, fontSize: 12.5 }}><Icon name={dcMsg.ok ? "check" : "alert"} size={13} /> {dcMsg.text}</p>}
+        </div>
 
         <div className="card">
           <h3><Icon name="play" size={17} /> Spotify {connected && <span className="state-tag on">connected</span>}</h3>
@@ -435,7 +545,7 @@ export function AppsPanel({ status }: { status: any }) {
 
         <div className="card">
           <h3><Icon name="layers" size={17} /> more apps</h3>
-          <div className="desc" style={{ marginBottom: 0 }}>More app connections can plug in here the same way. Spotify is the first one.</div>
+          <div className="desc" style={{ marginBottom: 0 }}>Discord and Spotify are here now. More app connections can plug in here the same way.</div>
         </div>
 
         <StatusStrip status={status} />
