@@ -116,7 +116,7 @@ export async function runDueScheduled(userId: string, now = Date.now()) {
   for (const b of picked) {
     const prompt = `Scheduled run (${b.schedule}). Do your standing job now. Your output goes to the activity feed.\nStanding job: ${b.instruction}`;
     try {
-      const r = await runBot(b.id, prompt, { userId, maxSteps: 3 });
+      const r = await runBot(b.id, prompt, { userId, maxSteps: 5 });
       await update(col(userId, "bots"), b.id, { lastRun: now });
       await insert(col(userId, "activity"), { bot: b.name, kind: "scheduled", text: (r.reply || "").slice(0, 160), meta: { model: r.model, provider: r.provider } });
       results.push({ bot: b.name, ok: !r.error });
@@ -133,7 +133,7 @@ export async function runQueuedTasks(userId: string, now = Date.now()) {
   for (const t of tasks) {
     await update(col(userId, "tasks"), t.id, { status: "running" });
     try {
-      const r = await runBot(t.botId, `Task handed to you by ${t.from || "another bot"}:\n${t.prompt}`, { userId, maxSteps: 4 });
+      const r = await runBot(t.botId, `Task handed to you by ${t.from || "another bot"}:\n${t.prompt}`, { userId, maxSteps: 6 });
       await update(col(userId, "tasks"), t.id, { status: r.error ? "failed" : "done", result: r.reply.slice(0, 4000), error: r.error || null });
       results.push({ task: t.title, ok: !r.error });
     } catch (e: any) {

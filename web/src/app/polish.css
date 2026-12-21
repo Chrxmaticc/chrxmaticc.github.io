@@ -1,0 +1,132 @@
+/* ── polish: focus, scrollbars, login screen ──────────── */
+
+:root { color-scheme: dark; }
+html { -webkit-text-size-adjust: 100%; }
+button, a, summary, input, textarea, select { -webkit-tap-highlight-color: transparent; }
+
+/* keyboard focus is always easy to see */
+.app :focus-visible,
+.lock :focus-visible,
+.admin :focus-visible {
+  outline: 2px solid var(--accent, #fafafa);
+  outline-offset: 2px;
+}
+.app .inp:focus-visible,
+.lock .inp:focus-visible { outline: none; }
+
+/* thin, quiet scrollbars in the app and admin */
+.app *::-webkit-scrollbar,
+.admin *::-webkit-scrollbar { width: 10px; height: 10px; }
+.app *::-webkit-scrollbar-track,
+.admin *::-webkit-scrollbar-track { background: transparent; }
+.app *::-webkit-scrollbar-thumb,
+.admin *::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+.app *::-webkit-scrollbar-thumb:hover,
+.admin *::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+.app, .admin { scrollbar-color: rgba(255, 255, 255, 0.18) transparent; scrollbar-width: thin; }
+.app ::selection { background: var(--accent); color: var(--accent-ink); }
+
+/* login / signup lock screen */
+.lock {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(760px 460px at 50% 8%, rgba(255, 255, 255, 0.12), transparent 64%),
+    radial-gradient(900px 620px at 88% 96%, rgba(255, 255, 255, 0.055), transparent 62%),
+    linear-gradient(rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+    var(--bg);
+  background-size: auto, auto, 56px 56px, 56px 56px, auto;
+}
+.lock::before {
+  content: "";
+  position: absolute;
+  width: min(70vw, 620px);
+  aspect-ratio: 1;
+  top: -300px;
+  left: 50%;
+  translate: -50% 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 0 70px rgba(255, 255, 255, 0.018), 0 0 0 150px rgba(255, 255, 255, 0.012);
+  pointer-events: none;
+}
+.lock .box {
+  position: relative;
+  z-index: 1;
+  max-width: 418px;
+  padding: 34px 30px 28px;
+  border-radius: 28px;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(22, 22, 22, 0.94), rgba(10, 10, 10, 0.96));
+  box-shadow: 0 40px 110px -40px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+  animation: lock-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes lock-in {
+  from { opacity: 0; translate: 0 12px; scale: 0.985; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+.lock .box > svg { filter: drop-shadow(0 0 34px rgba(255, 255, 255, 0.22)); }
+.lock h1 { font-size: 27px; margin: 16px 0 6px; letter-spacing: -0.045em; }
+.lock p { font-size: 13.5px; line-height: 1.55; color: var(--muted); margin-bottom: 18px; }
+.lock .field { margin-bottom: 10px; text-align: left; }
+.lock .inp {
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 13px;
+  font-size: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.13);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+.lock .inp:hover { border-color: rgba(255, 255, 255, 0.22); }
+.lock .inp:focus { background: rgba(255, 255, 255, 0.055); border-color: #fafafa; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12); }
+.lock .btn.pri { height: 46px; border-radius: 13px; font-size: 14px; margin-top: 4px; }
+.lock .btn.pri:hover:not(:disabled) { box-shadow: 0 0 30px -8px rgba(255, 255, 255, 0.45); }
+.lock-back { margin-top: 12px; transition: color 0.15s ease; }
+.lock .err {
+  text-align: left;
+  font-size: 12.5px;
+  line-height: 1.45;
+  padding: 9px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* small app refinements */
+.app .card { transition: border-color 0.18s ease; }
+.app .card:hover { border-color: var(--border-2); }
+.app .btn, .app .send, .app .icon-btn {
+  transition: transform 0.12s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.app .btn:active:not(:disabled),
+.app .send:active:not(:disabled),
+.app .icon-btn:active:not(:disabled) { transform: scale(0.97); }
+.app .msg .bub { text-wrap: pretty; }
+.app .page h2 { letter-spacing: -0.04em; }
+.app .empty { line-height: 1.6; }
+.app .chk:disabled { opacity: 0.45; cursor: not-allowed; }
+
+@media (max-width: 480px) {
+  .lock { padding: 14px; }
+  .lock .box { padding: 28px 20px 22px; border-radius: 24px; }
+  .lock h1 { font-size: 24px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lock .box { animation: none; }
+  .app *, .admin *, .lock * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

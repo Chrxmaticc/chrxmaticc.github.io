@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   const past = Array.isArray(history)
     ? history
         .filter((m) => m && (m.kind === "user" || m.kind === "bot") && String(m.text || "").trim())
-        .slice(-16)
+        .slice(-24)
         .map((m) => ({ role: m.kind === "user" ? ("user" as const) : ("assistant" as const), content: String(m.text).slice(0, 6000) }))
     : undefined;
   if (!text) return bad("empty prompt");
