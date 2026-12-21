@@ -5,8 +5,8 @@ import { ensureStarterBot } from "@/lib/agent";
 
 export const dynamic = "force-dynamic";
 
-// clone_website lives in its own module but is always available to bots.
-const ALLOWED_TOOLS = [...ALL_TOOL_NAMES, "clone_website"];
+// clone_website and find_site_repo live in their own modules but are always available to bots.
+const ALLOWED_TOOLS = [...ALL_TOOL_NAMES, "clone_website", "find_site_repo"];
 
 export async function GET() {
   const a = await requireUser();
