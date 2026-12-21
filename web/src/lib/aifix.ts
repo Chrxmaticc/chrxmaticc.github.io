@@ -103,6 +103,33 @@ export function keyedEndpoints(
   return eps;
 }
 
+/** Keep a tool result under the size limit without breaking JSON (long file contents stay valid JSON). */
+export function clipToolOut(out: unknown, max = 6000, maxContent = 12000): string {
+  const s = typeof out === "string" ? out : JSON.stringify(out);
+  if (s.length <= max) return s;
+  try {
+    const d = JSON.parse(s);
+    if (d && typeof d === "object" && typeof d.content === "string") {
+      if (s.length <= maxContent) return s;
+      const base = JSON.stringify({ ...d, content: "", truncated: true });
+      const room = Math.max(500, maxContent - base.length - 90);
+      const cut = d.content.slice(0, room).replace(/\n+$/, "");
+      return JSON.stringify({ ...d, content: cut, truncated: true, note: `showed ${cut.length} of ${d.content.length} chars` });
+    }
+  } catch {}
+  return s.slice(0, max) + "…(truncated)";
+}
+
+/** Markdown reply that shows a file the bot read, used when the model gives no final words. */
+export function fileReply(files: { path: string; content: string }[], max = 12000): string {
+  const f = files[files.length - 1];
+  if (!f || !f.content.trim()) return "";
+  const ext = (f.path.split(".").pop() || "").toLowerCase();
+  const lang = ext === "js" || ext === "mjs" ? "js" : ext === "ts" || ext === "tsx" ? "ts" : ["html", "css", "json", "py", "md"].includes(ext) ? ext : "";
+  const body = f.content.length > max ? `${f.content.slice(0, max)}\n… (cut at ${max} of ${f.content.length} chars, ask for the rest)` : f.content;
+  return `here's ${f.path || "the file"}:\n\n\`\`\`${lang}\n${body.replace(/\n+$/, "")}\n\`\`\``;
+}
+
 /** Text-only version of a conversation: drops tool_calls and turns tool results into notes. */
 export function toPlainMessages(messages: ChatMsg[]): ChatMsg[] {
   const out: ChatMsg[] = [];
