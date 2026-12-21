@@ -3,6 +3,8 @@
 // Supports streaming (live reasoning + text) and repairs text-form tool calls
 // that some free models print as tags like <tool_call> or <tool arg cmd>.
 
+import { orderFreeModels, hasToolData, httpErrText, toPlainMessages } from "./aifix";
+
 export type ChatMsg =
   | { role: "system" | "user"; content: string }
   | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
@@ -41,9 +43,9 @@ const UA =
 const KILO_URL = "https://api.kilo.ai/api/gateway/chat/completions";
 const KILO_MODELS_URL = "https://kilo.ai/api/gateway/models";
 // Checked against https://kilo.ai/api/gateway/models. Replace a model here when Kilo removes it.
-const KILO_FALLBACK = ["kilo-auto/free", "upstage/solar-mini-4-5-free"];
+const KILO_FALLBACK = ["kilo-auto/free", "nvidia/nemotron-3.5-super-vl:free"];
 
-type KiloCache = { ids: string[]; at: number };
+type KiloCache = { ids: string[]; at: number; toolOnly?: string[] };
 const g = globalThis as unknown as { __kilo?: KiloCache };
 const kiloCache: KiloCache = (g.__kilo ||= { ids: KILO_FALLBACK, at: 0 });
 
@@ -60,9 +62,10 @@ async function kiloModels(): Promise<string[]> {
       const free = list
         .filter((m) => m?.isFree === true && (!m.supported_parameters || m.supported_parameters.includes("tools")))
         .sort((a, b) => (a.preferredIndex ?? 99) - (b.preferredIndex ?? 99));
-      const ids = free.map((m) => m.id || m.canonical_slug).filter(Boolean);
-      if (ids.length) {
-        kiloCache.ids = [...new Set([...ids.slice(0, 4), ...KILO_FALLBACK])];
+      const pick = orderFreeModels(free);
+      if (pick.ids.length) {
+        kiloCache.ids = [...new Set([...pick.ids.slice(0, 4), ...KILO_FALLBACK])];
+        kiloCache.toolOnly = pick.toolOnly;
         kiloCache.at = Date.now();
       }
     }
@@ -576,7 +579,7 @@ async function tryEndpoint(ep: Endpoint, messages: ChatMsg[], opts: EndpointOpts
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`${ep.name} http ${res.status} ${text.slice(0, 120)}`);
+    throw new Error(httpErrText(ep.name, res.status, text));
   }
   const data: any = await res.json();
   const msg = data.choices?.[0]?.message || {};
@@ -603,7 +606,7 @@ async function tryEndpointStream(
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`${ep.name} http ${res.status} ${text.slice(0, 120)}`);
+    throw new Error(httpErrText(ep.name, res.status, text));
   }
   const known = opts.tools?.map((t) => t.function.name);
   const ctype = res.headers.get("content-type") || "";
@@ -729,6 +732,7 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
   const chain = CHAINS[modelKey] || CHAINS.auto;
   const kilo = await kiloEndpoints();
   const errors: string[] = [];
+  const tried = new Set<string>();
   const allow = (p: string) => !opts.only || opts.only.includes(p);
   const wantStream = opts.stream && (opts.stream.onReasoning || opts.stream.onContent) ? opts.stream : null;
 
@@ -750,6 +754,9 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
     if (!row.kiloFirst && allow("kilo")) eps.push(...kilo.slice(0, 2));
 
     for (const ep of eps) {
+      if (tried.has(ep.name)) continue;
+      tried.add(ep.name);
+      if (!opts.tools?.length && (kiloCache.toolOnly || []).includes(ep.model)) continue;
       let sent = 0;
       const stream = wantStream
         ? {
@@ -775,6 +782,8 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
       }
     }
   }
+  // Providers can reject tool history: retry once as plain text.
+  if (hasToolData(opts.tools, messages)) return chat(modelKey, toPlainMessages(messages), { ...opts, tools: undefined });
   throw new Error(`all models failed — ${errors.slice(0, 4).join(" | ") || "no provider keys set"}`);
 }
 
