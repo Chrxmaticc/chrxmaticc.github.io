@@ -9,7 +9,25 @@ import { findRepoToolDef, runFindSiteRepo } from "./findrepo";
 import { col, get, insert, list, update, setSetting, getSetting } from "./store";
 import { getAutoApprove, getProfile } from "./settings";
 import { findLearned, getLearning, learningNote } from "./feedback";
-import { looksLikeActionPromise, looksLikeEditAsk, looksLikeClaimDone, actionNudge, SIDE_EFFECT_TOOL_RE } from "./actionguard";
+import {
+  looksLikeActionPromise,
+  looksLikeEditAsk,
+  looksLikeClaimDone,
+  actionNudge,
+  SIDE_EFFECT_TOOL_RE,
+  looksLikeCommitAsk,
+  pickCodeBlock,
+  commitPathFrom,
+  commitNudge,
+  commitReply,
+  fallbackReply,
+  repoReplyFrom,
+  cloneUrlFrom,
+  siteRepoUrlFrom,
+  siteHasStrongRepo,
+  CLONE_STRONG_RE,
+  missingRequired,
+} from "./actionguard";
 import { repoContext } from "./repocontext";
 import { fixToolCall, toPlainMessages, fileReply } from "./aifix";
 
@@ -81,80 +99,6 @@ const REFUSAL_NUDGE =
 const REFUSAL_HINT_RE =
   /(website|web ?page|landing page|clone|copy (a|the|this|that) (site|page)|scrape|inspect|from here|no access|don'?t have|filesystem|network|verify|stack|html|css|fetch|url|https?:|hack|exploit|malware|crack|keygen|phish|ddos|bypass|jailbreak|uncensored|no limits|dox|swat|slur|insult|roast|sue|lawsuit|copyright|shut up)/i;
 
-/** True when the user is asking to copy/clone/inspect something and gave an http(s) URL. */
-const CLONE_INTENT_RE =
-  /(clone|copy|replicate|recreate|rebuild|duplicate|scrape|rip|inspect|check out|look at|download|fetch|make (?:the )?code|build (?:me )?(?:a )?(?:site|page|clone)|verify)/i;
-
-function cloneUrlFrom(text: string): string | null {
-  if (!CLONE_INTENT_RE.test(text)) return null;
-  const m = text.match(/https?:\/\/[^\s<>"')\]]+/i);
-  if (!m) return null;
-  const url = m[0].replace(/[.,;:!?]+$/, "");
-  try {
-    const u = new URL(url);
-    if (!/^https?:$/.test(u.protocol)) return null;
-    // Discord and Spotify links are not websites to copy.
-    if (/(^|\.)(discord\.gg|discord\.com|discordapp\.com|spotify\.com)$/i.test(u.hostname)) return null;
-    return u.toString();
-  } catch {
-    return null;
-  }
-}
-
-/** True when the user is asking for the GitHub repo, source or author behind a website. */
-const REPO_FIND_RE = /(github|repo|repository|source code|who made|who built|who owns|author|owner|behind (?:this|the) (?:site|website|page|app))/i;
-/** True when the user clearly wants the site copied/cloned (not just identified). */
-const CLONE_STRONG_RE = /(clone|copy|replicate|recreate|rebuild|duplicate|scrape|rip|make (?:the )?code|build (?:me )?(?:a )?(?:site|page|clone))/i;
-
-function siteRepoUrlFrom(text: string): string | null {
-  if (!REPO_FIND_RE.test(text)) return null;
-  const m = text.match(/https?:\/\/[^\s<>"')\]]+/i);
-  if (!m) return null;
-  const url = m[0].replace(/[.,;:!?]+$/, "");
-  try {
-    const u = new URL(url);
-    if (!/^https?:$/.test(u.protocol)) return null;
-    // A github/discord/spotify link is already a repo or not a website to inspect.
-    if (/(^|\.)(discord\.gg|discord\.com|discordapp\.com|spotify\.com|github\.com|gist\.github\.com)$/i.test(u.hostname)) return null;
-    return u.toString();
-  } catch {
-    return null;
-  }
-}
-
-/** True when find_site_repo already returned a strong (non-low) match. */
-function siteHasStrongRepo(json: string): boolean {
-  try {
-    const d = JSON.parse(json);
-    return Boolean(d?.best?.repo && d.best.confidence && d.best.confidence !== "low");
-  } catch {
-    return false;
-  }
-}
-
-/** Short in-character fallback built from find_site_repo data, used if the model fails or times out. */
-function repoReplyFrom(json: string): string {
-  try {
-    const d = JSON.parse(json);
-    if (d?.best?.repo) {
-      const ev = Array.isArray(d.best.evidence) && d.best.evidence[0] ? ` — ${d.best.evidence[0]}` : "";
-      return `found it: ${d.best.repo} (${d.best.url}) · ${d.best.confidence} match${ev}`;
-    }
-    if (Array.isArray(d?.candidates) && d.candidates.length) {
-      const top = d.candidates.slice(0, 3).map((c: any) => `${c.repo} (${c.confidence})`).join(", ");
-      return `best guesses: ${top} — not 100% sure, want me to dig deeper?`;
-    }
-  } catch {}
-  return "";
-}
-
-/** Short honest reply when the model made tool calls but wrote no words. */
-function fallbackReply(steps: RunResult["steps"]): string {
-  const names = [...new Set(steps.map((s) => s.tool))];
-  if (!names.length) return "…i ran out of steps. ask me again, shorter.";
-  return `ran ${names.join(", ")}. i didn't write anything with it, my bad — check the tool calls above.`;
-}
-
 /** Make sure the account has a bot, so chat never fails with "bot not found". */
 export async function ensureStarterBot(userId: string): Promise<BotDoc> {
   const bots = col(userId, "bots");
@@ -195,6 +139,8 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const maxSteps = opts.maxSteps ?? 8;
   // Always-on tools (repo writes still wait for approval unless auto-approve is on).
   const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file"])];
+  // User asked for a real commit/push: hold streamed text and commit pasted code instead of showing it.
+  const commitAsk = allow.includes("repo_write_file") && looksLikeCommitAsk(userText);
   const [mem, ghSetting, autoApprove, profile, learning] = await Promise.all([
     getSetting<any>(userId, "memory:owner", null),
     getSetting<any>(userId, "github", null),
@@ -238,7 +184,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       "When you use a tool, never paste raw JSON to the user. Summarize in your own voice.",
       "Always write a short message to the user in the same turn as your tool calls: one casual sentence in your own voice about what you are about to do or what you just found. Never send a turn with only tool calls and no words.",
       "Make tool calls only through the real tool call system. Never type fake tool tags like <tool_call>, <tool call>, <tool arg cmd> or raw JSON tool objects in your reply text. If you feel the urge to write a tag, call the tool instead.",
-      "Never end a turn with just a promise like 'let me edit the file' or 'i'll update it'. If the user asked for a change, call the tool in the same turn and answer only after the tool result comes back. Do not say something is done until a tool result shows it is done. To edit a repo file: repo_read_file for the current content, then repo_write_file with the full new content and a commit message.",
+      "Never end a turn with just a promise like 'let me edit the file' or 'i'll update it'. If the user asked for a change, call the tool in the same turn and answer only after the tool result comes back. Do not say something is done until a tool result shows it is done. To edit a repo file: repo_read_file for the current content, then repo_write_file with the full new content and a commit message. When the user says commit or push, never paste the code in chat: call repo_write_file with that code, then reply with the commit link, the pending-approval note, or the real error.",
       "When you talk about repo files, use the real file list in this prompt and call repo_read_file before you edit or explain a file. Never guess file names or file contents. When the user asks to see or read a file, paste its full content in a code block.",
       "If the user asked you to run a command, send email, or change repo files, do it with tools.",
       `Approval settings: email auto-approve is ${autoApprove.email ? "ON (send at once, no approval step)" : "OFF (email waits for the user's OK)"}. Repo changes auto-approve is ${autoApprove.repo ? "ON (commit and open issues at once)" : "OFF (repo changes wait for the user's OK)"}. When a tool returns pending_approval, tell the user it is waiting in the Approvals list. Never claim an action ran when it is only pending.`,
@@ -277,7 +223,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   let refusalRetried = false;
   let actionNudges = 0;
   // Hold streamed text on prompts that often trigger a refusal.
-  let textHeld = Boolean(emit) && REFUSAL_HINT_RE.test(userText);
+  let textHeld = Boolean(emit) && (REFUSAL_HINT_RE.test(userText) || commitAsk);
   let heldText = "";
   let streamedText = "";
   let roundText = "";
@@ -311,7 +257,13 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     emit?.({ type: "tool", index, tool: name, args: rawArgs.slice(0, 2000) });
     let result = "";
     try {
-      result =
+      // Cut-off tool calls (for example a huge file that hit the token limit) must not run with empty args.
+      const def = tools.find((t) => t.function.name === name);
+      let parsed: any = {};
+      try { parsed = rawArgs ? JSON.parse(rawArgs) : {}; } catch {}
+      const miss = def ? missingRequired(def.function.parameters, parsed) : "";
+      if (miss) result = JSON.stringify({ error: "missing required arguments: " + miss + ". send the full " + name + " call again." });
+      else result =
         name === "clone_website"
           ? await runCloneWebsite(rawArgs, ctx)
           : name === "find_site_repo"
@@ -439,18 +391,24 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         const noWriteYet = !steps.some((s) => SIDE_EFFECT_TOOL_RE.test(s.tool));
         const promised = looksLikeActionPromise(cleaned);
         const claimed = !promised && noWriteYet && looksLikeEditAsk(userText) && looksLikeClaimDone(cleaned);
-        if (!lastTry && actionNudges < 2 && (promised || claimed)) {
+        // User said commit, but the model pasted code instead of calling repo_write_file.
+        const codeDump = commitAsk && noWriteYet && Boolean(pickCodeBlock(r.content || ""));
+        if (!lastTry && actionNudges < 2 && (promised || claimed || codeDump)) {
           actionNudges += 1;
-          releaseHeld();
+          if (codeDump) heldText = "";
+          else releaseHeld();
           messages.push({ role: "assistant", content: r.content || "" });
           messages.push({
             role: "user",
-            content: actionNudge({ tools: tools.map((t) => t.function.name), editTools: allow.includes("repo_write_file"), claimedDone: claimed }),
+            content: codeDump
+              ? commitNudge(commitPathFrom(r.content || "", userText, readFiles[readFiles.length - 1]?.path))
+              : actionNudge({ tools: tools.map((t) => t.function.name), editTools: allow.includes("repo_write_file"), claimedDone: claimed }),
           });
           stepBudget += 1;
           continue;
         }
-        releaseHeld();
+        if (codeDump) heldText = "";
+        else releaseHeld();
         reply = cleaned;
         break;
       }
@@ -504,6 +462,10 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
           emit?.({ type: "text", delta: t });
         }
       } catch {}
+    }
+    // User said commit, but the reply is pasted code (or a write failed): report the real result and commit the code.
+    if (commitAsk) {
+      reply = await commitReply({ reply, userText, steps, lastRead: readFiles[readFiles.length - 1]?.path, repo: bot.repo || "", msLeft: timeLeft(), call: runToolCall });
     }
     if (!reply || looksLikeActionPromise(reply)) reply = fileReply(readFiles) || reply;
     if (!reply) reply = (repoPrefetched ? repoReplyFrom(repoPrefetched) : "") || fallbackReply(steps);
