@@ -111,6 +111,7 @@ export const TOOL_LABELS: Record<string, string> = {
   web_search: "web search",
   fetch_url: "read a page",
   clone_website: "clone a website",
+  find_site_repo: "find a site's GitHub repo",
   http_request: "HTTP requests",
   generate_image: "make images",
   run_terminal: "run terminal commands",
