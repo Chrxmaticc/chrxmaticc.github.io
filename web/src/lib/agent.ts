@@ -280,10 +280,12 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   let textHeld = Boolean(emit) && REFUSAL_HINT_RE.test(userText);
   let heldText = "";
   let streamedText = "";
+  let roundText = "";
   let lastAssistantText = "";
   const releaseHeld = () => {
     if (textHeld && heldText) {
       streamedText += heldText;
+      roundText += heldText;
       emit?.({ type: "text", delta: heldText });
     }
     heldText = "";
@@ -352,6 +354,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       if (timeLeft() < 5000) break;
       // On the last step or near the time limit, stop offering tools so the model has to answer in text.
       const lastTry = i >= stepBudget || timeLeft() < 15000;
+      roundText = "";
       const r = await chat(modelKey, messages, {
         temperature: (opts.modeOverride || bot.mode) === "insane" ? 0.9 : 0.75,
         maxTokens: lastTry ? 1000 : 1600,
@@ -364,6 +367,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
                 // A provider failed mid-stream and another one is starting fresh: clear the partial UI text.
                 heldText = "";
                 streamedText = "";
+                roundText = "";
                 emit({ type: "reset" });
               },
               onReasoning: (d) => {
@@ -374,6 +378,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
                 if (textHeld) heldText += d;
                 else {
                   streamedText += d;
+                  roundText += d;
                   emit({ type: "text", delta: d });
                 }
               },
@@ -447,29 +452,38 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       }
       releaseHeld();
       // Valid JSON object arguments only, so the tool history never breaks the next model call.
-      const batch = r.tool_calls.slice(0, 8).map(fixToolCall);
+      // Run every call the model asked for, 8 at a time.
+      const batch = r.tool_calls.map(fixToolCall);
       messages.push({ role: "assistant", content: r.content || null, tool_calls: batch });
-      // Run every tool call of this round at the same time (up to 8), then feed all results back in order.
-      const batchResults = await Promise.all(
-        batch.map(async (tc) => {
-          const name = tc.function?.name || "tool";
-          const rawArgs = tc.function?.arguments || "{}";
-          const result = await runToolCall(name, rawArgs);
-          return { id: tc.id, result };
-        })
-      );
+      const batchResults: { id: string; result: string }[] = [];
+      for (let j = 0; j < batch.length; j += 8) {
+        const chunk = batch.slice(j, j + 8);
+        const out = await Promise.all(
+          chunk.map(async (tc) => {
+            const name = tc.function?.name || "tool";
+            const rawArgs = tc.function?.arguments || "{}";
+            const result = await runToolCall(name, rawArgs);
+            return { id: tc.id, result };
+          })
+        );
+        batchResults.push(...out);
+      }
       for (const x of batchResults) messages.push({ role: "tool", tool_call_id: x.id, content: x.result });
+      // The words from before the tools were only a plan, not the final answer.
+      roundText = "";
+      lastAssistantText = "";
     }
     reply = cleanReplyText(reply);
     if (!reply) {
-      reply = streamedText.trim() || lastAssistantText || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "");
+      reply = (steps.length ? "" : streamedText.trim()) || lastAssistantText || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "");
     }
-    if (!reply && steps.length && timeLeft() > 4000) {
-      // Tools ran but the model wrote no words. Ask once more for a plain text reply (no tools) so the chat is never left silent.
+    // Tools ran but no real reply: ask once more (no tools).
+    if (steps.length && timeLeft() > 4000 && (!reply || looksLikeActionPromise(reply))) {
+      if (reply) messages.push({ role: "assistant", content: reply });
       messages.push({
         role: "user",
         content:
-          "system note (not a new request): you already ran the tools above and their results are in the tool messages. write your short reply to the user now in character, lowercase, about what you found or did. do not call tools.",
+          "system note (not a new request): you already ran the tools above and their results are in the tool messages. write your short reply to the user now in character, lowercase, about what you found or did. do not call tools and do not promise anything.",
       });
       try {
         const r = await chat(modelKey, messages, {
@@ -491,12 +505,11 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   } catch (e: any) {
     error = e?.message || "run failed";
     // Keep whatever real text was already streamed instead of replacing it with an error line.
+    const base = streamedText.trim() || lastAssistantText || heldText.trim() || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "");
     reply =
-      streamedText.trim() ||
-      lastAssistantText ||
-      heldText.trim() ||
-      (repoPrefetched ? repoReplyFrom(repoPrefetched) : "") ||
-      `it broke — ${error}`;
+      base && steps.length
+        ? `${base}\n\n(tools ran; final reply failed: ${String(error).slice(0, 160)})`
+        : base || `it broke — ${error}`;
   }
 
   if (opts.save !== false) {
