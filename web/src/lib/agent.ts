@@ -290,7 +290,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       } catch {}
     }
     if (name === "fetch_image") {
-      try { const u = JSON.parse(result).url; if (u && !images.includes(u)) images.push(u); } catch {}
+      try { const d = JSON.parse(result); for (const u of [d.url, ...(d.alt || [])]) if (u && !images.includes(u)) images.push(u); } catch {}
     }
     if (name === "repo_read_file") {
       try { const d = JSON.parse(result); if (typeof d?.content === "string") readFiles.push({ path: String(d.path || ""), content: d.content }); } catch {}
@@ -313,7 +313,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       content: `system note (not a new request): find_site_repo already ran for ${findUrl} and returned this real data:\n${repoPrefetched}\n\nUse this evidence to answer what the user asked (which GitHub repo is behind the site, owner/name, link and why). Do not guess usernames when the result has a strong match, and do not call find_site_repo again for the same URL. Stay in character, lowercase, short.`,
     });
   }
-  // Real picture ask (pfp/avatar): fetch it first so the model answers with the real image.
+  // Picture ask: fetch the real image first.
   let imagePrefetched = "";
   if (imageAsk && !usedLearned) {
     const pastUser = history.filter((h) => h.role === "user").slice(-2).map((h) => h.content).join(" ");
@@ -483,7 +483,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         }
       } catch {}
     }
-    // Real picture ask: keep the real image link or real error, never a refusal.
+    // Keep the real image link or error, never a refusal.
     if (imageAsk && imagePrefetched) reply = fixImageReply(reply, imagePrefetched, looksLikeRefusal(reply), looksLikeActionPromise(reply));
     // User said commit, but the reply is pasted code (or a write failed): report the real result and commit the code.
     if (commitAsk) {
