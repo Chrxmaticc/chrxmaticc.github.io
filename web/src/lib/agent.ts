@@ -10,6 +10,8 @@ import { col, get, insert, list, update, setSetting, getSetting } from "./store"
 import { getAutoApprove, getProfile } from "./settings";
 import { findLearned, getLearning, learningNote } from "./feedback";
 import { looksLikeActionPromise, looksLikeEditAsk, looksLikeClaimDone, actionNudge, SIDE_EFFECT_TOOL_RE } from "./actionguard";
+import { repoContext } from "./repocontext";
+import { fixToolCall } from "./aifix";
 
 export interface BotDoc {
   id: string;
@@ -207,6 +209,8 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     `Your name is ${aiName}. Stay in character as Chromed, but this is your name for the team.` +
     (profile.callUser ? ` Call the user "${profile.callUser}" — that is the name they chose for you to call them.` : "");
   const learnNote = learningNote(learning);
+  // Real repo file list so the bot knows what exists before it answers or edits.
+  const repoNote = gh?.accessToken ? await repoContext(userId, bot.repo, bot.branch) : "";
 
   const system = buildSystemPrompt({
     name: bot.name,
@@ -219,6 +223,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     extra: [
       nameLine,
       learnNote,
+      repoNote,
       "You can control the user's Spotify with the spotify tool (status, play, pause, next, previous, play_query, search) when it is connected.",
       "The user's Discord bot is connected through the discord tool as their linked Discord account. If they share a Discord invite link (like \"hey, check out https://discord.gg/...\") or ask you to look at a server, call discord with action 'check' and the invite. The bot must already be in that server. If check says bot_in_server is false, give the user the add_bot_url so they can add the bot, then ask them to try again. Use 'overview', 'channels', 'roles', 'members', 'read_messages' or 'my_servers' to look around. After you look at a server, follow-up orders like \"now make a channel called bot-test\" use that same server automatically, so you can leave invite/server out. Use the server change actions (send_message, create_channel, edit_channel, move_channel, delete_channel, set_channel_permissions, create_role, edit_role, delete_role, assign_role, moderate_member, set_nickname, edit_server, create_invite, create_thread, purge_messages) only when the user asks for that change; they run only when the linked account is an administrator or the owner of that server. If a result says not_admin, tell the user they need the Administrator role in that server.",
       "To message someone on Discord (for example \"dm me and say hi\"), use the discord tool with action 'dm' and target 'me', and write a natural human message in message: short, casual, in character. If a result has ok:false, tell the user the message it gives. Never claim a Discord action worked unless the result says ok:true.",
@@ -234,6 +239,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       "Always write a short message to the user in the same turn as your tool calls: one casual sentence in your own voice about what you are about to do or what you just found. Never send a turn with only tool calls and no words.",
       "Make tool calls only through the real tool call system. Never type fake tool tags like <tool_call>, <tool call>, <tool arg cmd> or raw JSON tool objects in your reply text. If you feel the urge to write a tag, call the tool instead.",
       "Never end a turn with just a promise like 'let me edit the file' or 'i'll update it'. If the user asked for a change, call the tool in the same turn and answer only after the tool result comes back. Do not say something is done until a tool result shows it is done. To edit a repo file: repo_read_file for the current content, then repo_write_file with the full new content and a commit message.",
+      "When you talk about repo files, use the real file list in this prompt and call repo_read_file before you edit or explain a file. Never guess file names or file contents.",
       "If the user asked you to run a command, send email, or change repo files, do it with tools.",
       `Approval settings: email auto-approve is ${autoApprove.email ? "ON (send at once, no approval step)" : "OFF (email waits for the user's OK)"}. Repo changes auto-approve is ${autoApprove.repo ? "ON (commit and open issues at once)" : "OFF (repo changes wait for the user's OK)"}. When a tool returns pending_approval, tell the user it is waiting in the Approvals list. Never claim an action ran when it is only pending.`,
       bot.instruction ? `Your standing job: ${bot.instruction}` : "",
@@ -440,9 +446,10 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         break;
       }
       releaseHeld();
-      messages.push({ role: "assistant", content: r.content || null, tool_calls: r.tool_calls });
+      // Valid JSON object arguments only, so the tool history never breaks the next model call.
+      const batch = r.tool_calls.slice(0, 8).map(fixToolCall);
+      messages.push({ role: "assistant", content: r.content || null, tool_calls: batch });
       // Run every tool call of this round at the same time (up to 8), then feed all results back in order.
-      const batch = r.tool_calls.slice(0, 8);
       const batchResults = await Promise.all(
         batch.map(async (tc) => {
           const name = tc.function?.name || "tool";
