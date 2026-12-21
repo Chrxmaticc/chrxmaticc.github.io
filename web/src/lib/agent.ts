@@ -357,18 +357,20 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       roundText = "";
       const r = await chat(modelKey, messages, {
         temperature: (opts.modeOverride || bot.mode) === "insane" ? 0.9 : 0.75,
-        maxTokens: lastTry ? 1000 : 1600,
+        maxTokens: lastTry ? 1800 : 5000,
         tools: lastTry ? undefined : tools,
         signal: opts.signal,
-        timeoutMs: Math.max(5000, timeLeft()),
+        // Keep time for the final text.
+        timeoutMs: lastTry ? Math.max(4000, timeLeft() - 3000) : Math.max(8000, Math.min(timeLeft() - 11000, 30000)),
         stream: emit
           ? {
               onReset: () => {
-                // A provider failed mid-stream and another one is starting fresh: clear the partial UI text.
+                // A provider failed mid-stream: drop this round's partial text. Only reset the UI if real text was shown.
+                const lost = roundText;
                 heldText = "";
-                streamedText = "";
+                streamedText = streamedText.slice(0, streamedText.length - lost.length);
                 roundText = "";
-                emit({ type: "reset" });
+                if (lost) emit({ type: "reset" });
               },
               onReasoning: (d) => {
                 thinking += d;
@@ -488,10 +490,10 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       try {
         const r = await chat(modelKey, messages, {
           temperature: 0.75,
-          maxTokens: 600,
+          maxTokens: 900,
           tools: undefined,
           signal: opts.signal,
-          timeoutMs: Math.max(5000, timeLeft()),
+          timeoutMs: Math.max(4000, timeLeft() - 1200),
         });
         const t = cleanReplyText(r.content);
         if (t) {
