@@ -1,15 +1,26 @@
 import { ok, bad, body, requireUser, isResponse } from "@/lib/api";
-import { runBot, ensureStarterBot } from "@/lib/agent";
+import { runBot, ensureStarterBot, type AgentEvent } from "@/lib/agent";
 import { getSetting, get, col } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+/**
+ * Chat with a bot.
+ * Body: { botId?, prompt, mode?, model?, stream? }
+ * With stream:true the reply is sent as server-sent events:
+ *   { type: "thinking", delta }        what the model is thinking right now
+ *   { type: "text", delta }            reply text as it is written
+ *   { type: "tool", index, tool, args } a tool call is starting
+ *   { type: "result", index, tool, result } that tool call finished
+ *   { type: "done", reply, steps, images, model, provider, thinking, bot }
+ *   { type: "error", message }
+ */
 export async function POST(req: Request) {
   const a = await requireUser();
   if (isResponse(a)) return a;
   const uid = a.userId;
-  const { botId, prompt, mode, model } = await body<{ botId?: string; prompt?: string; mode?: string; model?: string }>(req);
+  const { botId, prompt, mode, model, stream } = await body<{ botId?: string; prompt?: string; mode?: string; model?: string; stream?: boolean }>(req);
   const text = String(prompt || "").trim();
   if (!text) return bad("empty prompt");
   if (text.length > 30000) return bad("prompt too long (30000 max, with attached files)");
@@ -19,12 +30,65 @@ export async function POST(req: Request) {
     const hit = wanted ? await get(bots, wanted) : null;
     // If the id is stale or no bot is picked, use the active/first bot (or make one).
     const bot = hit ? hit : await ensureStarterBot(uid);
+
+    if (stream) {
+      const enc = new TextEncoder();
+      const rs = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          let closed = false;
+          const send = (ev: AgentEvent | Record<string, unknown>) => {
+            if (closed) return;
+            try {
+              controller.enqueue(enc.encode(`data: ${JSON.stringify(ev)}\n\n`));
+            } catch {
+              closed = true;
+            }
+          };
+          try {
+            const r = await runBot(bot.id, text, {
+              userId: uid,
+              modeOverride: (mode || undefined) as any,
+              modelOverride: (model || undefined) as any,
+              signal: req.signal,
+              onEvent: (ev) => send(ev),
+            });
+            send({
+              type: "done",
+              reply: r.reply,
+              steps: r.steps,
+              images: r.images,
+              model: r.model,
+              provider: r.provider,
+              learned: Boolean(r.learned),
+              thinking: r.thinking || "",
+              bot: { id: r.bot.id, name: r.bot.name },
+            });
+          } catch (e: any) {
+            send({ type: "error", message: String(e?.message || "chat failed") });
+          } finally {
+            closed = true;
+            try {
+              controller.close();
+            } catch {}
+          }
+        },
+      });
+      return new Response(rs, {
+        headers: {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-transform",
+          connection: "keep-alive",
+          "x-accel-buffering": "no",
+        },
+      });
+    }
+
     const r = await runBot(bot.id, text, {
       userId: uid,
       modeOverride: (mode || undefined) as any,
       modelOverride: (model || undefined) as any,
     });
-    return ok({ reply: r.reply, steps: r.steps, images: r.images, model: r.model, provider: r.provider, learned: Boolean(r.learned), bot: { id: r.bot.id, name: r.bot.name } });
+    return ok({ reply: r.reply, steps: r.steps, images: r.images, model: r.model, provider: r.provider, learned: Boolean(r.learned), thinking: r.thinking || "", bot: { id: r.bot.id, name: r.bot.name } });
   } catch (e: any) {
     const msg = String(e?.message || "chat failed");
     if (msg === "bot not found") return bad("bot not found — make a bot first", 404);

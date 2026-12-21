@@ -82,21 +82,38 @@ export function Pick({
 
 /* ── chat message ─────────────────────────────────────── */
 
-export function Steps({ steps }: { steps: Step[] }) {
+export function Steps({ steps, open, live }: { steps: Step[]; open?: boolean; live?: boolean }) {
   if (!steps?.length) return null;
   return (
-    <details className="steps">
+    <details className="steps" open={open || undefined}>
       <summary>
-        <Icon name="terminal" size={13} /> {steps.length} tool call{steps.length > 1 ? "s" : ""}
+        <Icon name="terminal" size={13} /> {live ? `running ${steps.length} tool call${steps.length > 1 ? "s" : ""}` : `${steps.length} tool call${steps.length > 1 ? "s" : ""}`}
       </summary>
       <ol>
         {steps.map((s, i) => (
           <li key={i}>
-            <code>{s.tool}</code> {s.args && s.args !== "{}" ? <span className="dim">({s.args.slice(0, 140)})</span> : null}
-            <pre>{s.result.slice(0, 400)}</pre>
+            <code>{s.tool}</code> {s.args && s.args !== "{}" ? <span className="dim">({s.args.slice(0, 400)})</span> : null}
+            {s.result ? (
+              <pre>{s.result.slice(0, 400)}</pre>
+            ) : live ? (
+              <pre className="dim">running…</pre>
+            ) : null}
           </li>
         ))}
       </ol>
+    </details>
+  );
+}
+
+/** What the model is thinking: live while it works, collapsible after. */
+export function ThinkingBlock({ text, live }: { text?: string; live?: boolean }) {
+  if (!text?.trim()) return null;
+  return (
+    <details className="think" open={live || undefined}>
+      <summary>
+        <Icon name="cpu" size={13} /> {live ? "what it's thinking right now" : "what it thought"}
+      </summary>
+      <pre>{text}</pre>
     </details>
   );
 }
@@ -339,15 +356,34 @@ export function MessageView({
           {m.model && <span className="mdl">{m.model.split("/").pop()}</span>}
         </div>
         {m.pending ? (
-          <div className="bub">
-            <span className="thinking"><i /><i /><i /></span>
-            <span className="dim thinking-txt">thinking{elapsed > 0.3 ? ` · ${elapsed.toFixed(1)}s` : "…"}</span>
+          <div>
+            <ThinkingBlock text={m.thinking} live />
+            {m.text ? (
+              <div className="bub">
+                <Markdown text={m.text} />
+              </div>
+            ) : null}
+            {m.steps && m.steps.length > 0 ? <Steps steps={m.steps} open live /> : null}
+            {!m.text && !m.thinking && !(m.steps && m.steps.length) ? (
+              <div className="bub">
+                <span className="thinking"><i /><i /><i /></span>
+                <span className="dim thinking-txt">thinking{elapsed > 0.3 ? ` · ${elapsed.toFixed(1)}s` : "…"}</span>
+              </div>
+            ) : (
+              <div className="live-running">
+                <span className="thinking"><i /><i /><i /></span>
+                <span className="dim thinking-txt">working{elapsed > 0.3 ? ` · ${elapsed.toFixed(1)}s` : "…"}</span>
+              </div>
+            )}
           </div>
         ) : (
-          <div className="bub" style={m.error ? { color: "var(--text)" } : undefined}>
-            {m.error && <span className="err-badge"><Icon name="alert" size={13} /> error</span>}
-            <Markdown text={m.text} />
-          </div>
+          <>
+            <ThinkingBlock text={m.thinking} />
+            <div className="bub" style={m.error ? { color: "var(--text)" } : undefined}>
+              {m.error && <span className="err-badge"><Icon name="alert" size={13} /> error</span>}
+              <Markdown text={m.text} />
+            </div>
+          </>
         )}
         {!m.pending && <Images images={m.images} />}
         {!m.pending && <Steps steps={m.steps || []} />}

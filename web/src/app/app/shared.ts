@@ -85,6 +85,8 @@ export interface ChatMsg {
   results?: SubResult[];
   error?: boolean;
   pending?: boolean;
+  /** What the model was thinking while it worked (streamed live). */
+  thinking?: string;
 }
 
 export interface Attachment { name: string; text: string }

@@ -14,6 +14,7 @@ import {
   type Attachment,
   type Bot,
   type ChatMsg,
+  type Step,
   type Strategy,
   type SubResult,
   type Tab,
@@ -277,6 +278,7 @@ export default function AppPage() {
     return SLASH.filter((s) => s.cmd.slice(1).startsWith(q));
   }, [input, dismissPalette]);
 
+
   const mentionMatches = useMemo(() => {
     if (dismissPalette) return [];
     const m = input.match(/(?:^|\s)@([\w-]*)$/);
@@ -311,7 +313,12 @@ export default function AppPage() {
     setBusy(true);
     setLastAsk({ display: opts.display, wire: opts.wire, files: opts.files });
     const userMsg: ChatMsg = { kind: "user", text: opts.display, files: opts.files };
-    const pendingMsg: ChatMsg = { kind: strat === "single" ? "bot" : "team", text: "", pending: true };
+    const pendingMsg: ChatMsg = {
+      kind: strat === "single" ? "bot" : "team",
+      text: "",
+      pending: true,
+      ...(strat === "single" && bot ? { botName: bot.name, botId: bot.id } : {}),
+    };
     setMessages((m) => {
       if (opts.replaceLast) return [...m.slice(0, -1), pendingMsg];
       if (opts.addUser === false) return [...m, pendingMsg];
@@ -323,15 +330,84 @@ export default function AppPage() {
     try {
       if (strat === "single") {
         if (!bot) throw new Error("no bot selected");
-        const r = await api("/api/chat", {
+        const res = await fetch("/api/chat", {
           method: "POST",
           signal: controller.signal,
-          body: JSON.stringify({ botId: bot.id, prompt: opts.wire, ...(modeOverride ? { mode: modeOverride } : {}), ...(modelOverride ? { model: modelOverride } : {}) }),
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ botId: bot.id, prompt: opts.wire, stream: true, ...(modeOverride ? { mode: modeOverride } : {}), ...(modelOverride ? { model: modelOverride } : {}) }),
         });
-        setMessages((m) => [
-          ...m.slice(0, -1),
-          { kind: "bot", text: r.reply, botName: r.bot?.name || bot.name, botId: r.bot?.id || bot.id, prompt: opts.wire, model: r.model, steps: r.steps, images: r.images },
-        ]);
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          throw new Error(d.error || `http ${res.status}`);
+        }
+        if (!res.body) throw new Error("no stream from server");
+        // Read server-sent events: live thinking, live text, live tool calls.
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        let acc = "";
+        let think = "";
+        let steps: Step[] = [];
+        let finalMsg: ChatMsg | null = null;
+        const patch = (fn: (m: ChatMsg) => ChatMsg) =>
+          setMessages((m) => {
+            if (!m.length) return m;
+            const last = m[m.length - 1];
+            return [...m.slice(0, -1), fn(last)];
+          });
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl: number;
+          while ((nl = buf.indexOf("\n\n")) >= 0) {
+            const block = buf.slice(0, nl);
+            buf = buf.slice(nl + 2);
+            const line = block.split("\n").find((l) => l.startsWith("data:"));
+            if (!line) continue;
+            let ev: any;
+            try {
+              ev = JSON.parse(line.slice(5).trim());
+            } catch {
+              continue;
+            }
+            if (ev.type === "thinking") {
+              const d = String(ev.delta || "");
+              if (!d) continue;
+              think += d;
+              patch((m) => ({ ...m, thinking: think }));
+            } else if (ev.type === "text") {
+              const d = String(ev.delta || "");
+              if (!d) continue;
+              acc += d;
+              patch((m) => ({ ...m, text: acc }));
+            } else if (ev.type === "tool") {
+              steps = [...steps, { tool: String(ev.tool || "tool"), args: String(ev.args || ""), result: "" }];
+              patch((m) => ({ ...m, steps: [...steps] }));
+            } else if (ev.type === "result") {
+              const idx = typeof ev.index === "number" ? ev.index : steps.length - 1;
+              if (steps[idx]) steps = steps.map((s, i) => (i === idx ? { ...s, result: String(ev.result ?? "") } : s));
+              patch((m) => ({ ...m, steps: [...steps] }));
+            } else if (ev.type === "done") {
+              finalMsg = {
+                kind: "bot",
+                text: String(ev.reply || ""),
+                botName: ev.bot?.name || bot.name,
+                botId: ev.bot?.id || bot.id,
+                prompt: opts.wire,
+                model: ev.model,
+                steps: Array.isArray(ev.steps) ? ev.steps : steps,
+                images: ev.images,
+                thinking: String(ev.thinking || think || "") || undefined,
+              };
+            } else if (ev.type === "error") {
+              throw new Error(String(ev.message || "chat failed"));
+            }
+          }
+        }
+        if (!finalMsg) throw new Error("the stream ended early — try again");
+        const done = finalMsg;
+        setMessages((m) => [...m.slice(0, -1), done]);
       } else {
         const r = await api("/api/team/run", { method: "POST", signal: controller.signal, body: JSON.stringify({ prompt: opts.wire, strategy: strat === "team" ? "team" : "parallel" }) });
         if (strat === "team") {

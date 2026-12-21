@@ -1,5 +1,7 @@
 // Model gateway. Order: Kilo free models → OpenRouter → Groq → Navy → OpenAI.
 // Kilo is the same free gateway the Discord bot uses and needs no key.
+// Supports streaming (live reasoning + text) and repairs text-form tool calls
+// that some free models print as tags like <tool_call> or <tool arg cmd>.
 
 export type ChatMsg =
   | { role: "system" | "user"; content: string }
@@ -22,6 +24,13 @@ export interface ChatResult {
   tool_calls: ToolCall[];
   model: string;
   provider: string;
+  /** The model's visible thinking, when the provider sends it. */
+  reasoning?: string;
+}
+
+export interface StreamCallbacks {
+  onReasoning?: (delta: string) => void;
+  onContent?: (delta: string) => void;
 }
 
 const UA =
@@ -61,9 +70,335 @@ async function kiloModels(): Promise<string[]> {
   return kiloCache.ids;
 }
 
-function stripThink(s: string) {
-  return s.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/<think>[\s\S]*$/g, "").trim();
+/* ── thinking + text-form tool call cleanup ─────────────── */
+
+const THINK_OPEN = /^<\s*think\s*>/i;
+const THINK_CLOSE = /^<\s*\/\s*think\s*>/i;
+const CALL_OPEN = /^<\s*(tool[_\s-]?call|function[_\s-]?call|tool[_\s-]+arg|tool[_\s-]+args|arg)\b[^>]*>/i;
+const CALL_CLOSE = /^<\s*\/\s*(tool[_\s-]?call|function[_\s-]?call|tool[_\s-]+arg|tool[_\s-]+args|arg)\s*>/i;
+const ANY_CALL_CLOSE = /<\s*\/\s*(tool[_\s-]?call|function[_\s-]?call|tool[_\s-]+arg|tool[_\s-]+args|arg)\s*>/i;
+const THINK_CLOSE_ANY = /<\s*\/\s*think\s*>/i;
+const TAG_STARTS = [
+  "<think", "</think", "<tool_call", "<tool call", "<tool-call", "<tool_calls", "<tool calls",
+  "<tool call name", "<tool_arg", "<tool arg", "<tool-arg", "<tool_args", "<tool args",
+  "<function_call", "<function call", "<function-call", "</tool_call", "</tool call", "</tool-call",
+  "</tool_arg", "</tool arg", "</tool-arg", "</function_call", "</function call", "</arg",
+];
+
+/** Split  thinking blocks out of raw text. Works for closed and unclosed blocks. */
+function parseThink(raw: string): { reasoning: string; rest: string } {
+  let reasoning = "";
+  const rest = raw.replace(/<\s*think\s*>([\s\S]*?)<\s*\/\s*think\s*>/gi, (_m, t: string) => {
+    reasoning += t;
+    return "";
+  });
+  const unclosed = rest.match(/<\s*think\s*>([\s\S]*)$/i);
+  if (unclosed) {
+    reasoning += unclosed[1];
+    return { reasoning, rest: rest.slice(0, unclosed.index) };
+  }
+  return { reasoning, rest };
 }
+
+function normName(n: string): string {
+  return n.trim().toLowerCase().replace(/[\s.-]+/g, "_").replace(/[^a-z0-9_]/g, "");
+}
+
+/** True when the end of the buffer could still become a  thinking or tool tag. */
+function needsMore(rest: string): boolean {
+  if (rest.includes(">")) return false;
+  const low = rest.toLowerCase();
+  if (low.startsWith("</")) return low.length <= 16 && /^<\/\s*[a-z_ -]*$/i.test(low);
+  for (const p of TAG_STARTS) {
+    if (p.startsWith(low) || low.startsWith(p)) return true;
+  }
+  return false;
+}
+
+/** Streams visible text; sends  thinking blocks to onReasoning and hides tool-call tags. */
+class VisibleFilter {
+  private state: "text" | "think" | "tool" = "text";
+  private buf = "";
+  private cbs: StreamCallbacks;
+  content = "";
+
+  constructor(cbs: StreamCallbacks) {
+    this.cbs = cbs;
+  }
+
+  private emitContent(t: string) {
+    if (!t) return;
+    this.content += t;
+    this.cbs.onContent?.(t);
+  }
+
+  private emitReasoning(t: string) {
+    if (!t) return;
+    this.cbs.onReasoning?.(t);
+  }
+
+  feed(chunk: string, final = false) {
+    this.buf += chunk;
+    for (;;) {
+      if (this.state === "text") {
+        const lt = this.buf.indexOf("<");
+        if (lt < 0) {
+          this.emitContent(this.buf);
+          this.buf = "";
+          return;
+        }
+        if (lt > 0) {
+          this.emitContent(this.buf.slice(0, lt));
+          this.buf = this.buf.slice(lt);
+          continue;
+        }
+        if (!final && needsMore(this.buf)) return;
+        if (THINK_CLOSE.test(this.buf)) {
+          this.buf = this.buf.replace(THINK_CLOSE, "");
+          continue;
+        }
+        if (THINK_OPEN.test(this.buf)) {
+          this.buf = this.buf.replace(THINK_OPEN, "");
+          this.state = "think";
+          continue;
+        }
+        if (CALL_CLOSE.test(this.buf)) {
+          this.buf = this.buf.replace(CALL_CLOSE, "");
+          continue;
+        }
+        if (CALL_OPEN.test(this.buf)) {
+          this.buf = this.buf.replace(CALL_OPEN, "");
+          this.state = "tool";
+          continue;
+        }
+        if (final && needsMore(this.buf)) {
+          // dangling half tag at the end of the message: drop it
+          this.buf = "";
+          return;
+        }
+        this.emitContent("<");
+        this.buf = this.buf.slice(1);
+        continue;
+      }
+      if (this.state === "think") {
+        const m = THINK_CLOSE_ANY.exec(this.buf);
+        if (m) {
+          this.emitReasoning(this.buf.slice(0, m.index));
+          this.buf = this.buf.slice(m.index + m[0].length);
+          this.state = "text";
+          continue;
+        }
+        let hold = 0;
+        const lt = this.buf.lastIndexOf("<");
+        if (lt >= 0 && this.buf.length - lt <= 10 && needsMore(this.buf.slice(lt))) hold = this.buf.length - lt;
+        if (hold > 0 && !final) {
+          const cut = this.buf.length - hold;
+          this.emitReasoning(this.buf.slice(0, cut));
+          this.buf = this.buf.slice(cut);
+          return;
+        }
+        if (hold > 0 && final) {
+          this.emitReasoning(this.buf.slice(0, this.buf.length - hold));
+          this.buf = "";
+          return;
+        }
+        this.emitReasoning(this.buf);
+        this.buf = "";
+        return;
+      }
+      // inside a tool-call tag: swallow everything until its closing tag
+      const m = ANY_CALL_CLOSE.exec(this.buf);
+      if (m) {
+        this.buf = this.buf.slice(m.index + m[0].length);
+        this.state = "text";
+        continue;
+      }
+      if (this.buf.length > 12000) {
+        this.buf = "";
+        this.state = "text";
+      }
+      return;
+    }
+  }
+
+  flush() {
+    this.feed("", true);
+  }
+}
+
+function coerceArg(v: string): unknown {
+  const t = v.trim();
+  if (t === "true") return true;
+  if (t === "false") return false;
+  if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
+  if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
+    try {
+      return JSON.parse(t);
+    } catch {}
+  }
+  if (t.startsWith('"') && t.endsWith('"')) {
+    try {
+      return JSON.parse(t);
+    } catch {
+      return t.slice(1, -1);
+    }
+  }
+  if (t.startsWith("'") && t.endsWith("'")) return t.slice(1, -1);
+  return t;
+}
+
+const ARG_TAG_RE = /<\s*(tool[_\s-]?arg|tool[_\s-]+args?|arg)\b([^>]*)>([\s\S]*?)<\s*\/\s*\1\s*>/gi;
+const NAME_TAG_RE = /<\s*(?:tool[_\s-]?name|name|tool)\s*>([^<]+)<\s*\/\s*(?:tool[_\s-]?name|name|tool)\s*>/i;
+
+/** Parse the inside of one text-form call block into a ToolCall. */
+function parseCallBlock(inner: string, attrs: string, known?: string[]): ToolCall | null {
+  let name = "";
+  const attrName = attrs.match(/\b(?:name|tool|tool_name|function)\s*=\s*["']?([\w.-]+)["']?/i);
+  if (attrName) name = attrName[1];
+
+  const args: Record<string, unknown> = {};
+  let foundArgTags = false;
+  {
+    const re = new RegExp(ARG_TAG_RE.source, "gi");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(inner))) {
+      foundArgTags = true;
+      const rawAttr = (m[2] || "").trim().replace(/\/$/, "").trim();
+      let key = "";
+      const kn = rawAttr.match(/^(?:name|key|arg)\s*=\s*["']?([\w.-]+)["']?$/i);
+      if (kn) key = kn[1];
+      else if (rawAttr && !/^(?:name|key|arg)\s*=/i.test(rawAttr)) key = rawAttr.replace(/^["']|["']$/g, "").split(/\s+/)[0];
+      if (!key) key = "value";
+      args[key] = coerceArg(m[3]);
+    }
+  }
+
+  const nameTag = inner.match(NAME_TAG_RE);
+  if (!name && nameTag) name = nameTag[1].trim();
+
+  let rest = inner;
+  if (foundArgTags) rest = rest.replace(new RegExp(ARG_TAG_RE.source, "gi"), " ");
+  if (nameTag) rest = rest.replace(NAME_TAG_RE, " ");
+
+  const t = rest.trim();
+  let json: any = null;
+  if (t.startsWith("{")) {
+    try {
+      json = JSON.parse(t);
+    } catch {
+      const first = t.indexOf("{");
+      const last = t.lastIndexOf("}");
+      if (first >= 0 && last > first) {
+        try {
+          json = JSON.parse(t.slice(first, last + 1));
+        } catch {}
+      }
+    }
+  }
+
+  if (json && typeof json === "object" && !Array.isArray(json)) {
+    const jn = json.name || json.tool || json.tool_name || json.function?.name;
+    if (!name && typeof jn === "string") name = jn;
+    let ja = json.arguments ?? json.args ?? json.parameters ?? json.params ?? json.input ?? json.function?.arguments;
+    if (typeof ja === "string") {
+      try {
+        ja = JSON.parse(ja);
+      } catch {}
+    }
+    if (ja && typeof ja === "object" && !Array.isArray(ja)) {
+      Object.assign(args, ja);
+    } else if (ja !== undefined && Object.keys(args).length === 0) {
+      args.value = ja;
+    }
+    if (Object.keys(args).length === 0) {
+      for (const [k, v] of Object.entries(json)) {
+        if (["name", "tool", "tool_name", "function", "arguments", "args", "parameters", "params", "input", "type"].includes(k)) continue;
+        args[k] = v;
+      }
+    }
+  } else if (t) {
+    // "run_terminal {\"cmd\":\"ls\"}" or "run_terminal(cmd=ls)" or a bare first-line name next to arg tags
+    const mm = t.match(/^([A-Za-z][\w.-]*)\s*([\s\S]*)$/);
+    if (mm) {
+      if (!name) name = mm[1];
+      let tail = mm[2].trim();
+      if (tail.startsWith("(") && tail.endsWith(")")) tail = tail.slice(1, -1).trim();
+      if (tail.startsWith("{") && Object.keys(args).length === 0) {
+        try {
+          const o = JSON.parse(tail);
+          if (o && typeof o === "object" && !Array.isArray(o)) Object.assign(args, o);
+        } catch {}
+      }
+    }
+  }
+
+  const clean = normName(name || "");
+  if (!clean) return null;
+  if (known?.length && !known.includes(clean)) return null;
+  return {
+    id: `text_${Math.random().toString(36).slice(2, 10)}`,
+    type: "function",
+    function: { name: clean, arguments: JSON.stringify(args) },
+  };
+}
+
+/**
+ * Pull text-form tool calls (<tool_call>...</tool_call>, <tool call>...<tool arg cmd>...</tool arg></tool call>,
+ * <function_call>, JSON payloads, etc.) out of model text. Returns the clean text and the calls found.
+ */
+export function extractTextToolCalls(input: string, known?: string[]): { content: string; calls: ToolCall[] } {
+  const calls: ToolCall[] = [];
+  let out = "";
+  let i = 0;
+  const s = input;
+  while (i < s.length) {
+    const lt = s.indexOf("<", i);
+    if (lt < 0) {
+      out += s.slice(i);
+      break;
+    }
+    out += s.slice(i, lt);
+    const rest = s.slice(lt);
+    const open = rest.match(/^<\s*(tool[_\s-]?call|function[_\s-]?call|tool[_\s-]+arg|tool[_\s-]+args|arg)\b([^>]*)>/i);
+    if (open) {
+      const tag = open[1].toLowerCase();
+      if (/^(tool[_\s-]?arg|tool[_\s-]+args?|arg)$/.test(tag)) {
+        // bare arg tag outside a call block: drop it and its matching close tag
+        const after = rest.slice(open[0].length);
+        const close = after.match(/<\s*\/\s*(tool[_\s-]?arg|tool[_\s-]+args?|arg)\s*>/i);
+        if (close) {
+          i = lt + open[0].length + (close.index || 0) + close[0].length;
+        } else {
+          i = lt + open[0].length;
+        }
+        continue;
+      }
+      const afterOpen = rest.slice(open[0].length);
+      const close = afterOpen.match(/<\s*\/\s*(tool[_\s-]?call|function[_\s-]?call)\s*>/i);
+      const inner = close ? afterOpen.slice(0, close.index) : afterOpen;
+      i = lt + open[0].length + (close ? (close.index || 0) + close[0].length : afterOpen.length);
+      const call = parseCallBlock(inner, open[2] || "", known);
+      if (call) calls.push(call);
+      continue;
+    }
+    if (/^<\s*\/\s*(tool[_\s-]?call|function[_\s-]?call|tool[_\s-]+arg|tool[_\s-]+args|arg)\s*>/i.test(rest)) {
+      const cm = rest.match(/^<\s*\/\s*[^>]*>/);
+      i = lt + (cm ? cm[0].length : 1);
+      continue;
+    }
+    out += "<";
+    i = lt + 1;
+  }
+  return { content: out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim(), calls };
+}
+
+/** Clean a final reply: no  thinking blocks, no raw tool-call tags. */
+export function cleanReplyText(s: string): string {
+  const { rest } = parseThink(String(s || ""));
+  return extractTextToolCalls(rest).content.trim();
+}
+
+/* ── endpoints ──────────────────────────────────────────── */
 
 interface Endpoint {
   name: string;
@@ -105,19 +440,24 @@ const CHAINS: Record<string, { openrouter?: string; groq?: string; openai?: stri
   ],
 };
 
-async function kiloEndpoints(tools: ToolDef[] | undefined): Promise<Endpoint[]> {
+async function kiloEndpoints(): Promise<Endpoint[]> {
   const ids = await kiloModels();
   return ids.map((id) => ({
     name: `kilo:${id}`,
     url: KILO_URL,
     model: id,
     headers: { origin: "https://api.kilo.ai", referer: "https://api.kilo.ai/", "user-agent": UA },
-    // kilo supports tools; flag kept via closure below
-    ...(tools ? {} : {}),
   }));
 }
 
-async function tryEndpoint(ep: Endpoint, messages: ChatMsg[], opts: { temperature: number; maxTokens: number; tools?: ToolDef[] }): Promise<ChatResult> {
+interface EndpointOpts {
+  temperature: number;
+  maxTokens: number;
+  tools?: ToolDef[];
+  signal?: AbortSignal;
+}
+
+function buildBody(ep: Endpoint, messages: ChatMsg[], opts: EndpointOpts, stream: boolean): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: ep.model,
     messages,
@@ -128,11 +468,30 @@ async function tryEndpoint(ep: Endpoint, messages: ChatMsg[], opts: { temperatur
     body.tools = opts.tools;
     body.tool_choice = "auto";
   }
+  if (stream) body.stream = true;
+  return body;
+}
+
+function endpointSignal(ep: Endpoint, opts: EndpointOpts): AbortSignal {
+  const timeout = AbortSignal.timeout(ep.name.startsWith("kilo:") ? 30000 : 50000);
+  return opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
+}
+
+function endpointHeaders(ep: Endpoint, accept?: string): Record<string, string> {
+  return {
+    "content-type": "application/json",
+    ...(accept ? { accept } : {}),
+    ...(ep.key ? { authorization: `Bearer ${ep.key}` } : {}),
+    ...ep.headers,
+  };
+}
+
+async function tryEndpoint(ep: Endpoint, messages: ChatMsg[], opts: EndpointOpts): Promise<ChatResult> {
   const res = await fetch(ep.url, {
     method: "POST",
-    headers: { "content-type": "application/json", ...(ep.key ? { authorization: `Bearer ${ep.key}` } : {}), ...ep.headers },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(ep.name.startsWith("kilo:") ? 25000 : 45000),
+    headers: endpointHeaders(ep),
+    body: JSON.stringify(buildBody(ep, messages, opts, false)),
+    signal: endpointSignal(ep, opts),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -140,10 +499,131 @@ async function tryEndpoint(ep: Endpoint, messages: ChatMsg[], opts: { temperatur
   }
   const data: any = await res.json();
   const msg = data.choices?.[0]?.message || {};
-  const content = stripThink(String(msg.content || ""));
-  const tool_calls: ToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+  const known = opts.tools?.map((t) => t.function.name);
+  const think = parseThink(String(msg.content || ""));
+  const { content, calls: textCalls } = extractTextToolCalls(think.rest, known);
+  const nativeCalls: ToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+  const tool_calls: ToolCall[] = [...nativeCalls, ...textCalls];
   if (!content && !tool_calls.length) throw new Error(`${ep.name} empty (${data.choices?.[0]?.finish_reason})`);
-  return { content, tool_calls, model: data.model || ep.model, provider: ep.name.split(":")[0] };
+  const reasoning = [String(msg.reasoning_content || msg.reasoning || ""), think.reasoning].filter(Boolean).join("\n").trim();
+  return { content, tool_calls, model: data.model || ep.model, provider: ep.name.split(":")[0], reasoning };
+}
+
+async function tryEndpointStream(
+  ep: Endpoint,
+  messages: ChatMsg[],
+  opts: EndpointOpts & { stream: StreamCallbacks }
+): Promise<ChatResult> {
+  const res = await fetch(ep.url, {
+    method: "POST",
+    headers: endpointHeaders(ep, "text/event-stream"),
+    body: JSON.stringify(buildBody(ep, messages, opts, true)),
+    signal: endpointSignal(ep, opts),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`${ep.name} http ${res.status} ${text.slice(0, 120)}`);
+  }
+  const known = opts.tools?.map((t) => t.function.name);
+  const ctype = res.headers.get("content-type") || "";
+
+  // Some gateways ignore stream:true and answer with one JSON body.
+  if (!ctype.includes("event-stream") || !res.body) {
+    const data: any = await res.json();
+    const msg = data.choices?.[0]?.message || {};
+    const think = parseThink(String(msg.content || ""));
+    const preReasoning = [String(msg.reasoning_content || msg.reasoning || ""), think.reasoning].filter(Boolean).join("\n").trim();
+    if (preReasoning) opts.stream.onReasoning?.(preReasoning);
+    const { content, calls: textCalls } = extractTextToolCalls(think.rest, known);
+    const nativeCalls: ToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+    const tool_calls: ToolCall[] = [...nativeCalls, ...textCalls];
+    if (!content && !tool_calls.length) throw new Error(`${ep.name} empty (${data.choices?.[0]?.finish_reason})`);
+    if (content) opts.stream.onContent?.(content);
+    return { content, tool_calls, model: data.model || ep.model, provider: ep.name.split(":")[0], reasoning: preReasoning };
+  }
+
+  let reasoning = "";
+  const filter = new VisibleFilter({
+    onReasoning: (d) => {
+      reasoning += d;
+      opts.stream.onReasoning?.(d);
+    },
+    onContent: (d) => opts.stream.onContent?.(d),
+  });
+
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let lineBuf = "";
+  let rawContent = "";
+  let finish = "";
+  let modelName = ep.model;
+  const acc: Record<number, { id: string; name: string; args: string }> = {};
+
+  const handleData = (payload: string) => {
+    if (payload === "[DONE]" || !payload) return;
+    let data: any;
+    try {
+      data = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (data.model) modelName = data.model;
+    const ch = data.choices?.[0];
+    if (!ch) return;
+    if (ch.finish_reason) finish = ch.finish_reason;
+    const d = ch.delta || ch.message || {};
+    const r = d.reasoning_content ?? d.reasoning;
+    if (typeof r === "string" && r) {
+      reasoning += r;
+      opts.stream.onReasoning?.(r);
+    }
+    if (typeof d.content === "string" && d.content) {
+      rawContent += d.content;
+      filter.feed(d.content);
+    }
+    if (Array.isArray(d.tool_calls)) {
+      for (const tc of d.tool_calls) {
+        const idx = typeof tc.index === "number" ? tc.index : 0;
+        const cur = (acc[idx] ||= { id: "", name: "", args: "" });
+        if (tc.id) cur.id = tc.id;
+        if (tc.function?.name) cur.name += tc.function.name;
+        if (tc.function?.arguments) cur.args += tc.function.arguments;
+      }
+    }
+  };
+
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    lineBuf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = lineBuf.indexOf("\n")) >= 0) {
+      const line = lineBuf.slice(0, nl).replace(/\r$/, "");
+      lineBuf = lineBuf.slice(nl + 1);
+      if (!line.startsWith("data:")) continue;
+      handleData(line.slice(5).trim());
+    }
+  }
+  if (lineBuf.trim().startsWith("data:")) handleData(lineBuf.trim().slice(5).trim());
+
+  filter.flush();
+
+  const parsed = parseThink(rawContent);
+  const { calls: textCalls } = extractTextToolCalls(parsed.rest, known);
+  const nativeCalls: ToolCall[] = Object.keys(acc)
+    .sort((a, b) => Number(a) - Number(b))
+    .map((k) => {
+      const c = acc[Number(k)];
+      return {
+        id: c.id || `call_${k}_${Date.now()}`,
+        type: "function" as const,
+        function: { name: normName(c.name), arguments: c.args && c.args.trim() ? c.args : "{}" },
+      };
+    });
+  const tool_calls: ToolCall[] = [...nativeCalls, ...textCalls];
+  const content = filter.content.trim();
+  if (!content && !tool_calls.length) throw new Error(`${ep.name} empty (${finish})`);
+  return { content, tool_calls, model: modelName, provider: ep.name.split(":")[0], reasoning: reasoning.trim() };
 }
 
 export interface ChatOptions {
@@ -154,15 +634,20 @@ export interface ChatOptions {
   only?: string[];
   /** Used by tool-calling; if the model emits tool calls, the caller handles looping. */
   stopOnToolCalls?: boolean;
+  /** When set, the reply is streamed: reasoning deltas, text deltas. */
+  stream?: StreamCallbacks;
+  /** Lets the caller cancel the request (stop button). */
+  signal?: AbortSignal;
 }
 
 export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOptions = {}): Promise<ChatResult> {
   const temperature = opts.temperature ?? 0.75;
   const maxTokens = opts.maxTokens ?? 1400;
   const chain = CHAINS[modelKey] || CHAINS.auto;
-  const kilo = await kiloEndpoints(opts.tools);
+  const kilo = await kiloEndpoints();
   const errors: string[] = [];
   const allow = (p: string) => !opts.only || opts.only.includes(p);
+  const wantStream = opts.stream && (opts.stream.onReasoning || opts.stream.onContent) ? opts.stream : null;
 
   for (const row of chain) {
     const eps: Endpoint[] = [];
@@ -183,8 +668,11 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
 
     for (const ep of eps) {
       try {
-        return await tryEndpoint(ep, messages, { temperature, maxTokens, tools: opts.tools });
+        const base: EndpointOpts = { temperature, maxTokens, tools: opts.tools, signal: opts.signal };
+        if (wantStream) return await tryEndpointStream(ep, messages, { ...base, stream: wantStream });
+        return await tryEndpoint(ep, messages, base);
       } catch (e: any) {
+        if (opts.signal?.aborted) throw e;
         errors.push(e?.message || String(e));
       }
     }
