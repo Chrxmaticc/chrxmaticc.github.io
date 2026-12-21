@@ -20,8 +20,15 @@ export async function POST(req: Request) {
   const a = await requireUser();
   if (isResponse(a)) return a;
   const uid = a.userId;
-  const { botId, prompt, mode, model, stream } = await body<{ botId?: string; prompt?: string; mode?: string; model?: string; stream?: boolean }>(req);
+  const { botId, prompt, mode, model, stream, history } = await body<{ botId?: string; prompt?: string; mode?: string; model?: string; stream?: boolean; history?: { kind?: string; text?: string }[] }>(req);
   const text = String(prompt || "").trim();
+  // Recent messages from the open saved chat, so a resumed chat keeps its context.
+  const past = Array.isArray(history)
+    ? history
+        .filter((m) => m && (m.kind === "user" || m.kind === "bot") && String(m.text || "").trim())
+        .slice(-16)
+        .map((m) => ({ role: m.kind === "user" ? ("user" as const) : ("assistant" as const), content: String(m.text).slice(0, 6000) }))
+    : undefined;
   if (!text) return bad("empty prompt");
   if (text.length > 30000) return bad("prompt too long (30000 max, with attached files)");
   try {
@@ -49,6 +56,7 @@ export async function POST(req: Request) {
               userId: uid,
               modeOverride: (mode || undefined) as any,
               modelOverride: (model || undefined) as any,
+              history: past,
               signal: req.signal,
               onEvent: (ev) => send(ev),
             });
@@ -87,6 +95,7 @@ export async function POST(req: Request) {
       userId: uid,
       modeOverride: (mode || undefined) as any,
       modelOverride: (model || undefined) as any,
+      history: past,
     });
     return ok({ reply: r.reply, steps: r.steps, images: r.images, model: r.model, provider: r.provider, learned: Boolean(r.learned), thinking: r.thinking || "", bot: { id: r.bot.id, name: r.bot.name } });
   } catch (e: any) {

@@ -5,6 +5,9 @@ import { ensureStarterBot } from "@/lib/agent";
 
 export const dynamic = "force-dynamic";
 
+// clone_website lives in its own module but is always available to bots.
+const ALLOWED_TOOLS = [...ALL_TOOL_NAMES, "clone_website"];
+
 export async function GET() {
   const a = await requireUser();
   if (isResponse(a)) return a;
@@ -12,7 +15,7 @@ export async function GET() {
   // Don't ship full chat history to the list.
   const bots = (await list(col(uid, "bots"), 100)).map(({ history, ...rest }) => ({ ...rest, history: undefined }));
   const activeBot = await getSetting(uid, "activeBot", "");
-  return ok({ bots, activeBot, toolNames: ALL_TOOL_NAMES });
+  return ok({ bots, activeBot, toolNames: ALLOWED_TOOLS });
 }
 
 export async function POST(req: Request) {
@@ -22,7 +25,7 @@ export async function POST(req: Request) {
   const b = await body<any>(req);
   const name = String(b.name || "").trim().slice(0, 40);
   if (!name) return bad("give the bot a name");
-  const tools = Array.isArray(b.tools) ? b.tools.filter((t: string) => ALL_TOOL_NAMES.includes(t)) : [];
+  const tools = Array.isArray(b.tools) ? b.tools.filter((t: string) => ALLOWED_TOOLS.includes(t)) : [];
   const bot = await insert(col(uid, "bots"), {
     name,
     mode: b.mode || "insane",
@@ -52,7 +55,7 @@ export async function PATCH(req: Request) {
     return ok({ activeBot: b.activeBot });
   }
   if (!b.id) return bad("missing bot id");
-  if (b.tools) b.tools = b.tools.filter((t: string) => ALL_TOOL_NAMES.includes(t));
+  if (b.tools) b.tools = b.tools.filter((t: string) => ALLOWED_TOOLS.includes(t));
   if (b.action === "clearHistory") {
     const bot = await update(col(uid, "bots"), b.id, { history: [], lastReply: "", lastSteps: [] });
     return ok({ bot: bot ? { ...bot, history: undefined } : null });

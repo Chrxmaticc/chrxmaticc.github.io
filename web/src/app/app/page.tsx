@@ -30,6 +30,7 @@ import {
   StatusStrip,
 } from "./admin-panels";
 import { AppsPanel, SettingsPanel2 } from "./settings-extra";
+import { SavedChats, lastAskFrom, useSavedChats } from "./saved-chats";
 
 export default function AppPage() {
   const [status, setStatus] = useState<any>(null);
@@ -116,6 +117,21 @@ export default function AppPage() {
 
   const bot = useMemo(() => bots.find((b) => b.id === activeBot) || bots[0] || null, [bots, activeBot]);
   const enabledBots = useMemo(() => bots.filter((b) => b.enabled !== false), [bots]);
+
+  const openSavedMessages = useCallback((list: ChatMsg[]) => {
+    abortRef.current?.abort();
+    setMessages(list);
+    setLastAsk(lastAskFrom(list));
+    setBusy(false);
+  }, []);
+  const saved = useSavedChats({
+    enabled: Boolean(status && !status.locked),
+    messages,
+    busy,
+    botId: bot?.id,
+    botName: bot?.name,
+    onOpen: openSavedMessages,
+  });
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -215,6 +231,7 @@ export default function AppPage() {
   async function logout() {
     await api("/api/login", { method: "DELETE" }).catch(() => {});
     clearChatState();
+    saved.reset();
     setBots([]);
     setActiveBot("");
     await refreshStatus();
@@ -234,6 +251,7 @@ export default function AppPage() {
 
   function newChat() {
     clearChatState();
+    saved.reset();
     setTab("chat");
     setSideOpen(false);
     if (bot) {
@@ -247,6 +265,7 @@ export default function AppPage() {
     setMessages([]);
     setLastAsk(null);
     setBusy(false);
+    saved.reset();
     notify("chat cleared");
     setTimeout(() => taRef.current?.focus(), 30);
   }
@@ -254,12 +273,17 @@ export default function AppPage() {
   async function pickBot(id: string) {
     setActiveBot(id);
     abortRef.current?.abort();
-    setMessages([]);
-    setLastAsk(null);
     setBusy(false);
     setTab("chat");
     setSideOpen(false);
     api("/api/bots", { method: "PATCH", body: JSON.stringify({ activeBot: id }) }).catch(() => {});
+    const hit = saved.latestForBot(id);
+    if (hit) await saved.open(hit.id);
+    else {
+      setMessages([]);
+      setLastAsk(null);
+      saved.reset();
+    }
     setTimeout(() => taRef.current?.focus(), 30);
   }
 
@@ -334,7 +358,14 @@ export default function AppPage() {
           method: "POST",
           signal: controller.signal,
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ botId: bot.id, prompt: opts.wire, stream: true, ...(modeOverride ? { mode: modeOverride } : {}), ...(modelOverride ? { model: modelOverride } : {}) }),
+          body: JSON.stringify({
+            botId: bot.id,
+            prompt: opts.wire,
+            stream: true,
+            history: (opts.addUser === false ? messages.filter((m) => !m.pending && (m.kind === "user" || m.kind === "bot") && m.text).slice(0, -2) : messages.filter((m) => !m.pending && (m.kind === "user" || m.kind === "bot") && m.text)).slice(-16).map((m) => ({ kind: m.kind, text: m.text.slice(0, 6000) })),
+            ...(modeOverride ? { mode: modeOverride } : {}),
+            ...(modelOverride ? { model: modelOverride } : {}),
+          }),
         });
         if (!res.ok) {
           const d = await res.json().catch(() => ({}));
@@ -766,6 +797,21 @@ export default function AppPage() {
             </button>
           ))}
         </div>
+        <SavedChats
+          chats={saved.chats}
+          activeId={saved.chatId}
+          onOpen={(id) => {
+            const c = saved.chats.find((x) => x.id === id);
+            if (c?.botId && c.botId !== activeBot && bots.some((b) => b.id === c.botId)) {
+              setActiveBot(c.botId);
+              api("/api/bots", { method: "PATCH", body: JSON.stringify({ activeBot: c.botId }) }).catch(() => {});
+            }
+            saved.open(id);
+            setTab("chat");
+            setSideOpen(false);
+          }}
+          onDelete={saved.removeChat}
+        />
         <div className="side-foot">
           <span
             title={status.user?.email || ""}
