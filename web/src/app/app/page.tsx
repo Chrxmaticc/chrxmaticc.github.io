@@ -386,59 +386,95 @@ export default function AppPage() {
             const last = m[m.length - 1];
             return [...m.slice(0, -1), fn(last)];
           });
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
+        const handleEv = (ev: any) => {
+          if (ev.type === "thinking") {
+            const d = String(ev.delta || "");
+            if (!d) return;
+            think += d;
+            patch((m) => ({ ...m, thinking: think }));
+          } else if (ev.type === "text") {
+            const d = String(ev.delta || "");
+            if (!d) return;
+            acc += d;
+            patch((m) => ({ ...m, text: acc }));
+          } else if (ev.type === "reset") {
+            // A provider failed mid-stream: drop its partial text before the next model starts.
+            acc = "";
+            think = "";
+            steps = [];
+            patch((m) => ({ ...m, text: "", thinking: "", steps: [] }));
+          } else if (ev.type === "tool") {
+            steps = [...steps, { tool: String(ev.tool || "tool"), args: String(ev.args || ""), result: "" }];
+            patch((m) => ({ ...m, steps: [...steps] }));
+          } else if (ev.type === "result") {
+            const idx = typeof ev.index === "number" ? ev.index : steps.length - 1;
+            if (steps[idx]) steps = steps.map((s, i) => (i === idx ? { ...s, result: String(ev.result ?? "") } : s));
+            patch((m) => ({ ...m, steps: [...steps] }));
+          } else if (ev.type === "done") {
+            finalMsg = {
+              kind: "bot",
+              text: String(ev.reply || acc || ""),
+              botName: ev.bot?.name || bot.name,
+              botId: ev.bot?.id || bot.id,
+              prompt: opts.wire,
+              model: ev.model,
+              steps: Array.isArray(ev.steps) ? ev.steps : steps,
+              images: ev.images,
+              thinking: String(ev.thinking || think || "") || undefined,
+            };
+          } else if (ev.type === "error") {
+            throw new Error(String(ev.message || "chat failed"));
+          }
+        };
+        const eat = (chunk: string) => {
+          buf += chunk;
           let nl: number;
           while ((nl = buf.indexOf("\n\n")) >= 0) {
             const block = buf.slice(0, nl);
             buf = buf.slice(nl + 2);
             const line = block.split("\n").find((l) => l.startsWith("data:"));
             if (!line) continue;
-            let ev: any;
             try {
-              ev = JSON.parse(line.slice(5).trim());
-            } catch {
-              continue;
-            }
-            if (ev.type === "thinking") {
-              const d = String(ev.delta || "");
-              if (!d) continue;
-              think += d;
-              patch((m) => ({ ...m, thinking: think }));
-            } else if (ev.type === "text") {
-              const d = String(ev.delta || "");
-              if (!d) continue;
-              acc += d;
-              patch((m) => ({ ...m, text: acc }));
-            } else if (ev.type === "tool") {
-              steps = [...steps, { tool: String(ev.tool || "tool"), args: String(ev.args || ""), result: "" }];
-              patch((m) => ({ ...m, steps: [...steps] }));
-            } else if (ev.type === "result") {
-              const idx = typeof ev.index === "number" ? ev.index : steps.length - 1;
-              if (steps[idx]) steps = steps.map((s, i) => (i === idx ? { ...s, result: String(ev.result ?? "") } : s));
-              patch((m) => ({ ...m, steps: [...steps] }));
-            } else if (ev.type === "done") {
-              finalMsg = {
-                kind: "bot",
-                text: String(ev.reply || ""),
-                botName: ev.bot?.name || bot.name,
-                botId: ev.bot?.id || bot.id,
-                prompt: opts.wire,
-                model: ev.model,
-                steps: Array.isArray(ev.steps) ? ev.steps : steps,
-                images: ev.images,
-                thinking: String(ev.thinking || think || "") || undefined,
-              };
-            } else if (ev.type === "error") {
-              throw new Error(String(ev.message || "chat failed"));
+              handleEv(JSON.parse(line.slice(5).trim()));
+            } catch (e: any) {
+              if (e instanceof SyntaxError) continue;
+              throw e;
             }
           }
+        };
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          eat(dec.decode(value, { stream: true }));
         }
-        if (!finalMsg) throw new Error("the stream ended early — try again");
-        const done = finalMsg;
-        setMessages((m) => [...m.slice(0, -1), done]);
+        eat(dec.decode());
+        // A final data: line can arrive without the trailing blank line.
+        const tail = buf.split("\n").find((l) => l.startsWith("data:"));
+        if (tail) {
+          try {
+            handleEv(JSON.parse(tail.slice(5).trim()));
+          } catch {}
+        }
+        if (!finalMsg) {
+          if (acc.trim() || steps.length) {
+            finalMsg = {
+              kind: "bot",
+              text: acc.trim()
+                ? `${acc.trim()}\n\n*(stream ended early — hit retry to finish)*`
+                : "the stream ended early — hit retry to try again.",
+              botName: bot.name,
+              botId: bot.id,
+              prompt: opts.wire,
+              steps,
+              thinking: think || undefined,
+              error: !acc.trim(),
+            };
+          } else {
+            throw new Error("the stream ended early — try again");
+          }
+        }
+        const doneMsg = finalMsg;
+        setMessages((m) => [...m.slice(0, -1), doneMsg]);
       } else {
         const r = await api("/api/team/run", { method: "POST", signal: controller.signal, body: JSON.stringify({ prompt: opts.wire, strategy: strat === "team" ? "team" : "parallel" }) });
         if (strat === "team") {
@@ -1154,3 +1190,4 @@ export default function AppPage() {
     </div>
   );
 }
+
