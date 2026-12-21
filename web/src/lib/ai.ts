@@ -80,7 +80,12 @@ const CALL_OPEN = /^<\s*(tool[_\s-]?call|function[_\s-]?call|tool[_\s-]+arg|tool
 const CALL_CLOSE = /^<\s*\/\s*(tool[_\s-]?call|function[_\s-]?call|tool[_\s-]+arg|tool[_\s-]+args|arg)\s*>/i;
 const ANY_CALL_CLOSE = /<\s*\/\s*(tool[_\s-]?call|function[_\s-]?call|tool[_\s-]+arg|tool[_\s-]+args|arg)\s*>/i;
 const THINK_CLOSE_ANY = /<\s*\/\s*think\s*>/i;
+// Nemotron / NVIDIA text tool calls: <|tool_call:start|>name="x" <parameter=key>value</parameter> <|tool_call:end|>
+const NC_OPEN = /^<\|\s*tool_call\s*:\s*start\s*\|>/i;
+const NC_CLOSE = /^<\|\s*tool_call\s*:\s*end\s*\|>/i;
+const NC_CLOSE_ANY = /<\|\s*tool_call\s*:\s*end\s*\|>/i;
 const TAG_STARTS = [
+  "<|", "<|tool_call:start|>", "<|tool_call:end|>",
   "<think", "</think", "<tool_call", "<tool call", "<tool-call", "<tool_calls", "<tool calls",
   "<tool call name", "<tool_arg", "<tool arg", "<tool-arg", "<tool_args", "<tool args",
   "<function_call", "<function call", "<function-call", "</tool_call", "</tool call", "</tool-call",
@@ -173,6 +178,15 @@ class VisibleFilter {
           this.state = "tool";
           continue;
         }
+        if (NC_CLOSE.test(this.buf)) {
+          this.buf = this.buf.replace(NC_CLOSE, "");
+          continue;
+        }
+        if (NC_OPEN.test(this.buf)) {
+          this.buf = this.buf.replace(NC_OPEN, "");
+          this.state = "tool";
+          continue;
+        }
         if (final && needsMore(this.buf)) {
           // dangling half tag at the end of the message: drop it
           this.buf = "";
@@ -209,9 +223,20 @@ class VisibleFilter {
         return;
       }
       // inside a tool-call tag: swallow everything until its closing tag
-      const m = ANY_CALL_CLOSE.exec(this.buf);
-      if (m) {
-        this.buf = this.buf.slice(m.index + m[0].length);
+      const xml = ANY_CALL_CLOSE.exec(this.buf);
+      const nc = NC_CLOSE_ANY.exec(this.buf);
+      let cut = -1;
+      let cutLen = 0;
+      if (xml) {
+        cut = xml.index;
+        cutLen = xml[0].length;
+      }
+      if (nc && (cut < 0 || nc.index < cut)) {
+        cut = nc.index;
+        cutLen = nc[0].length;
+      }
+      if (cut >= 0) {
+        this.buf = this.buf.slice(cut + cutLen);
         this.state = "text";
         continue;
       }
@@ -344,9 +369,46 @@ function parseCallBlock(inner: string, attrs: string, known?: string[]): ToolCal
   };
 }
 
+/** Parse one Nemotron-style block: name="x" <parameter=key>value</parameter> ... */
+function parseNcCall(inner: string, known?: string[]): ToolCall | null {
+  let name = "";
+  const nm = inner.match(/\bname\s*=\s*["']?([\w.-]+)["']?/i);
+  if (nm) name = nm[1];
+  const args: Record<string, unknown> = {};
+  const re = /<\s*parameter\s*=\s*["']?([\w.-]+)["']?\s*>([\s\S]*?)<\s*\/\s*parameter\s*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(inner))) args[m[1]] = coerceArg(m[2]);
+  if (!Object.keys(args).length) {
+    // Fallback: a JSON arguments object inside the block.
+    const first = inner.indexOf("{");
+    const last = inner.lastIndexOf("}");
+    if (first >= 0 && last > first) {
+      try {
+        const o = JSON.parse(inner.slice(first, last + 1));
+        if (o && typeof o === "object" && !Array.isArray(o)) {
+          if (!name && typeof o.name === "string") name = o.name;
+          for (const [k, v] of Object.entries(o)) {
+            if (["name", "tool", "tool_name"].includes(k)) continue;
+            args[k] = v;
+          }
+        }
+      } catch {}
+    }
+  }
+  const clean = normName(name || "");
+  if (!clean) return null;
+  if (known?.length && !known.includes(clean)) return null;
+  return {
+    id: `text_${Math.random().toString(36).slice(2, 10)}`,
+    type: "function",
+    function: { name: clean, arguments: JSON.stringify(args) },
+  };
+}
+
 /**
  * Pull text-form tool calls (<tool_call>...</tool_call>, <tool call>...<tool arg cmd>...</tool arg></tool call>,
- * <function_call>, JSON payloads, etc.) out of model text. Returns the clean text and the calls found.
+ * <function_call>, <|tool_call:start|>...<|tool_call:end|>, JSON payloads, etc.) out of model text.
+ * Returns the clean text and the calls found.
  */
 export function extractTextToolCalls(input: string, known?: string[]): { content: string; calls: ToolCall[] } {
   const calls: ToolCall[] = [];
@@ -361,6 +423,21 @@ export function extractTextToolCalls(input: string, known?: string[]): { content
     }
     out += s.slice(i, lt);
     const rest = s.slice(lt);
+    const ncOpen = rest.match(NC_OPEN);
+    if (ncOpen) {
+      const afterOpen = rest.slice(ncOpen[0].length);
+      const close = afterOpen.match(NC_CLOSE_ANY);
+      const inner = close ? afterOpen.slice(0, close.index) : afterOpen;
+      i = lt + ncOpen[0].length + (close ? (close.index || 0) + close[0].length : afterOpen.length);
+      const call = parseNcCall(inner, known);
+      if (call) calls.push(call);
+      continue;
+    }
+    if (NC_CLOSE.test(rest)) {
+      const cm = rest.match(NC_CLOSE);
+      i = lt + (cm ? cm[0].length : 1);
+      continue;
+    }
     const open = rest.match(/^<\s*(tool[_\s-]?call|function[_\s-]?call|tool[_\s-]+arg|tool[_\s-]+args|arg)\b([^>]*)>/i);
     if (open) {
       const tag = open[1].toLowerCase();
