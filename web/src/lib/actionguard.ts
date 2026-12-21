@@ -268,3 +268,216 @@ export function missingRequired(parameters: unknown, args: any): string {
   if (!args || typeof args !== "object") return req.join(", ");
   return req.filter((k: string) => args[k] === undefined || args[k] === null || String(args[k]).trim() === "").join(", ");
 }
+
+/* ── fetch a real public picture (pfp, avatar, photo) ─────────────────── */
+
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif)(?:[?#].*)?$/i;
+const IMAGE_HOST_RE = /\/\/(?:pbs\.twimg\.com|cdn\.discordapp\.com\/avatars|avatars\.githubusercontent\.com|lh3\.googleusercontent\.com|yt3\.googleusercontent\.com|media\.(?:tenor|giphy)\.com)\/|\/\/github\.com\/[A-Za-z0-9-]+\.png/i;
+const MAKE_IMAGE_RE = /\b(?:generate|make|draw|create|design|render|paint|redraw|invent|fake|ai[\s-]?generated)\b[\s\S]{0,45}\b(?:image|pic|picture|pfp|avatar|photo|logo|art|wallpaper|drawing|graphic)\b|\/image\b/i;
+const FETCH_IMAGE_RE = /\b(?:pfp|profile\s*(?:pic|picture|photo)|avatar|userpic|display\s*pic|headshot)\b|\b(?:fetch|get|grab|find|pull|send|show|give|steal|rip|save|download)\b[\s\S]{0,40}\b(?:pic|picture|image|photo|icon)\b|\b(?:pic|picture|image|photo)\s+of\b/i;
+
+/** True when the user asks to get a real existing picture (pfp/avatar/photo), not to make one. */
+export function looksLikeImageAsk(text: string): boolean {
+  const t = String(text || "");
+  return FETCH_IMAGE_RE.test(t) && !MAKE_IMAGE_RE.test(t);
+}
+
+export function isImageUrl(u: string): boolean {
+  return IMAGE_EXT_RE.test(u) || IMAGE_HOST_RE.test(u);
+}
+
+function decodeEnt(s: string) {
+  return String(s || "").replace(/&amp;/g, "&").replace(/&#x2F;/g, "/").replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'");
+}
+
+function imageTarget(text: string): string {
+  const m =
+    text.match(/\b(?:pfp|profile\s*(?:pic|picture|photo)|avatar|pic|picture|image|photo)\s+(?:of|for)\s+([^?!.,\n]{1,60})/i) ||
+    text.match(/\b(?:fetch|get|grab|find|pull|send|show|give)\s+(?:me\s+)?(?:the\s+|a\s+|an\s+|his\s+|her\s+|their\s+)?([^?!.,\n]{1,50}?)(?:'s|\u2019s)?\s+(?:pfp|profile\s*(?:pic|picture|photo)|avatar|pic|picture|image|photo)\b/i);
+  let t = (m ? m[1] : "").trim();
+  t = t
+    .replace(/\b(?:aka|also known as|please|pls|rn|right now|from|asap|bro|dawg)\b.*$/i, "")
+    .replace(/^(?:the|a|an|me|his|her|their)\s+/i, "")
+    .replace(/['"()]/g, "")
+    .trim();
+  if (/^(?:profile|pfp|avatar|pic|picture|image|photo|icon|userpic|headshot|profile\s+(?:pic|picture|photo)|pfp\s+(?:pic|picture|image|photo))$/i.test(t)) return "";
+  return t.slice(0, 60);
+}
+
+function pickFrom(cands: string[], token: string): string {
+  const clean = cands.filter((u) => !/logo|favicon|sprite|placeholder|branding|default[-_]|spinner|banner/i.test(u));
+  const list = clean.length ? clean : cands;
+  return (token.length > 2 && list.find((u) => new RegExp(token, "i").test(u))) || list[0] || "";
+}
+
+function extractImages(html: string, base: string): string[] {
+  const out: string[] = [];
+  const add = (raw: string) => {
+    if (!raw) return;
+    const s = decodeEnt(raw.trim());
+    if (!s || /^(?:data:|javascript:|blob:)/i.test(s)) return;
+    try {
+      const u = new URL(s, base).href;
+      if (!/^https?:/i.test(u)) return;
+      if (/(?:pixel|tracker|spacer|1x1|blank\.gif|spinner|loading)/i.test(u)) return;
+      out.push(u);
+    } catch {}
+  };
+  const meta = (re: RegExp) => {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(html))) {
+      const tag = m[0];
+      const c = tag.match(/\b(?:content|href)\s*=\s*["']([^"']+)["']/i);
+      if (c) add(c[1]);
+    }
+  };
+  meta(/<meta[^>]+(?:property|name)\s*=\s*["'](?:og:image(?::secure_url)?|twitter:image(?::src)?)["'][^>]*>/gi);
+  meta(/<meta[^>]+content\s*=\s*["'][^"']+["'][^>]+(?:property|name)\s*=\s*["'](?:og:image(?::secure_url)?|twitter:image(?::src)?)["'][^>]*>/gi);
+  meta(/<link[^>]+rel\s*=\s*["'](?:apple-touch-icon(?:-precomposed)?|icon|image_src)["'][^>]*>/gi);
+  const imgRe = /<img[^>]+>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = imgRe.exec(html))) {
+    const tag = m[0];
+    const src = tag.match(/\b(?:src|data-src)\s*=\s*["']([^"']+)["']/i)?.[1];
+    if (!src) continue;
+    const hint = tag + " " + src;
+    const strong = /avatar|pfp|profile|userpic|headshot|portrait/i.test(hint) || /(?:width|height)\s*=\s*["']?(?:[2-9]\d{2}|\d{4,})/i.test(tag);
+    if (strong) add(src);
+  }
+  return [...new Set(out)].slice(0, 12);
+}
+
+async function getText(url: string, ms = 7000): Promise<{ status: number; text: string; type: string; finalUrl: string } | null> {
+  try {
+    const res = await fetch(url, {
+      headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", accept: "text/html,application/json,*/*" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(ms),
+    });
+    const type = res.headers.get("content-type") || "";
+    if (/^image\//i.test(type)) return { status: res.status, text: "", type, finalUrl: res.url || url };
+    const text = (await res.text()).slice(0, 200000);
+    return { status: res.status, text, type, finalUrl: res.url || url };
+  } catch {
+    return null;
+  }
+}
+
+/** Find a real public image (pfp/avatar/photo) from a link, GitHub username or name. */
+export async function fetchPublicImage(text: string, extra = ""): Promise<{ url?: string; source?: string; page?: string; error?: string }> {
+  const raw = `${text}\n${extra}`.trim();
+  const urls = (text.match(/https?:\/\/[^\s<>"')]+/g) || []).map((u) => u.replace(/[.,;:!?]+$/, ""));
+  for (const u of urls) if (isImageUrl(u)) return { url: u, source: "direct link" };
+  const target = imageTarget(text) || imageTarget(extra) || "";
+  let gh = (raw.match(/\bgithub\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\b/i) || [])[1] || "";
+  if (!gh) {
+    const gw = raw.match(/\bgithub\s+(?:user\s+|pfp\s+of\s+|profile\s+of\s+|@)?([A-Za-z0-9][A-Za-z0-9-]{1,37})\b/i);
+    if (gw && !/^(?:pfp|avatar|profile|picture|pic|user|users|url|link)$/i.test(gw[1])) gh = gw[1];
+  }
+  if (!gh && /\bgithub\b/i.test(text) && target) {
+    const words = target.split(/\s+/).filter((w) => w && !/^(?:github|pfp|avatar|profile|picture|pic|user|users|the|of|for)$/i.test(w));
+    if (words.length === 1) gh = words[0];
+  }
+  if (gh) {
+    const r = await getText(`https://github.com/${gh}.png?size=460`, 8000);
+    if (r && r.status >= 200 && r.status < 400 && /^image\//i.test(r.type)) return { url: r.finalUrl, source: "github avatar" };
+  }
+  const token = (target.split(/\s+/)[0] || "").replace(/[^a-z0-9]/gi, "");
+  for (const page of urls.slice(0, 3)) {
+    const r = await getText(page, 8000);
+    if (!r || r.status >= 400) continue;
+    const good = pickFrom(extractImages(r.text, r.finalUrl), token);
+    if (good) return { url: good, source: "page image", page };
+  }
+  if (!target) return { error: "no image link, profile link or name to look up" };
+  try {
+    const w = await getText(`https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(target)}&prop=pageimages&piprop=thumbnail%7Coriginal&pithumbsize=600&redirects=1&format=json`, 7000);
+    const p = w ? (Object.values(JSON.parse(w.text).query.pages || {})[0] as any) : null;
+    const wu = p?.thumbnail?.source || p?.original?.source;
+    if (wu) return { url: wu, source: "wikipedia", page: `https://en.wikipedia.org/wiki/${encodeURIComponent(target.replace(/ /g, "_"))}` };
+  } catch {}
+  try {
+    const d = await getText(`https://api.duckduckgo.com/?q=${encodeURIComponent(target)}&format=json&t=chromed&no_html=1`, 7000);
+    const img = d ? String(JSON.parse(d.text).Image || "") : "";
+    if (img) return { url: img.startsWith("http") ? img : `https://duckduckgo.com${img}`, source: "duckduckgo profile image" };
+  } catch {}
+  const q = /\b(?:pfp|avatar|profile)\b/i.test(target) ? target : `${target} pfp profile picture`;
+  const s = await getText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, 7000);
+  const links: string[] = [];
+  if (s) {
+    const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(s.text)) && links.length < 4) {
+      let u = decodeEnt(m[1]);
+      try {
+        const p = new URL(u.startsWith("//") ? "https:" + u : u, "https://duckduckgo.com");
+        const t = p.searchParams.get("uddg");
+        if (t) u = t;
+      } catch {}
+      if (/^https?:/i.test(u)) links.push(u);
+    }
+  }
+  const pages = await Promise.all(links.slice(0, 3).map(async (p) => ({ p, r: await getText(p, 7000) })));
+  for (const { p, r } of pages) {
+    if (!r || r.status >= 400) continue;
+    const good = pickFrom(extractImages(r.text, r.finalUrl), token);
+    if (good) return { url: good, source: "search result", page: p };
+  }
+  return { error: `couldn't find a real public image for "${target}"` };
+}
+
+export const IMAGE_TOOL_DEF = {
+  type: "function" as const,
+  function: {
+    name: "fetch_image",
+    description:
+      "Fetch a real existing public image: a profile picture (pfp), avatar, photo, icon or og:image. Works with an image URL, a page or profile URL, a GitHub username, or a name. The chat shows the image. Use this whenever the user asks to get, find or show someone's pfp, avatar or picture. A public pfp is public info, not private. Never use generate_image for this.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "image, profile or page URL" },
+        query: { type: "string", description: "who or what to find, e.g. 'github torvalds' or 'messi'" },
+      },
+    },
+  },
+};
+
+/** Tool runner for fetch_image (takes raw JSON args). */
+export async function fetchImageTool(rawArgs: string, userText = ""): Promise<string> {
+  let a: any = {};
+  try { a = rawArgs ? JSON.parse(rawArgs) : {}; } catch {}
+  const q = [String(a.url || ""), String(a.query || "")].filter(Boolean).join(" ").trim() || userText;
+  const r = await fetchPublicImage(q, q === userText ? "" : "");
+  return JSON.stringify(r);
+}
+
+/** System note pushed to the model after the image prefetch or fetch_image call. */
+export function imageNudge(json: string): string {
+  let d: any = {};
+  try { d = JSON.parse(json); } catch {}
+  if (d.url) {
+    return `system note (not a new request): the user asked for a real existing picture (pfp/picture), NOT a generated one. fetch_image already ran and found a real public image, and the chat is showing it: ${d.url} (from ${d.page || d.source || "public page"}). A public pfp/avatar on a public page is public info, not private details, so this is allowed. reply in character, lowercase, short: give the user this image link and where it came from. Do NOT refuse, do NOT say it is private, do NOT call generate_image, and do NOT draw a fake replacement.`;
+  }
+  return `system note (not a new request): the user asked for a real existing picture (pfp/picture), NOT a generated one. fetch_image already ran and found nothing: ${d.error || json}. A public pfp is public info, so do not refuse it as private. Do not call generate_image as a replacement and do not pretend it worked. tell the user briefly what failed and ask for a link or username if they have one.`;
+}
+
+/** Plain reply with the real fetched image link, or the real error. */
+export function imageResultReply(json: string): string {
+  let d: any = {};
+  try { d = JSON.parse(json); } catch {}
+  if (d.url) return `found it \u2014 here's the real image: ${d.url}${d.page && d.page !== d.url ? `\n(from ${d.page})` : ""}`;
+  return `couldn't fetch that picture: ${d.error || "no public image found"}. send me a link or username and i'll grab it.`;
+}
+
+/** JSON args for the image prefetch, including recent user lines for context. */
+export function imagePrefetchArgs(userText: string, pastUser: string): string {
+  return JSON.stringify({ query: userText + (pastUser ? " " + pastUser : "") });
+}
+
+/** Keep the real image link (or real error) in the reply; drop refusals and promises. */
+export function fixImageReply(reply: string, prefetched: string, refusal: boolean, promise: boolean): string {
+  let got = "";
+  try { got = JSON.parse(prefetched).url || ""; } catch {}
+  if (got ? !reply || refusal || promise || !/https?:\/\//.test(reply) : !reply || refusal) return imageResultReply(prefetched);
+  return reply;
+}
