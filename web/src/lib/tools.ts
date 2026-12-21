@@ -675,8 +675,3 @@ export async function approveAction(userId: string, approvalId: string) {
     return failed;
   }
 }
-
-/** Back-compat alias. */
-export async function approveEmail(userId: string, approvalId: string) {
-  return approveAction(userId, approvalId);
-}
