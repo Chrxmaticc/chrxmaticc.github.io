@@ -19,6 +19,7 @@ export async function GET() {
       kilo: true,
       openrouter: Boolean(process.env.OPENROUTER_API_KEY),
       groq: Boolean(process.env.GROQ_API_KEY),
+      gemini: Boolean(process.env.GEMINI_API_KEY),
       navy: Boolean(process.env.NAVY_API_KEY),
       openai: Boolean(process.env.OPENAI_API_KEY),
       githubPat: isFineGrainedPat(process.env.GITHUB_TOKEN),

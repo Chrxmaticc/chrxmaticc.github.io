@@ -95,6 +95,7 @@ export const FEATURES = [
   { key: "kilo", label: "Kilo free models" },
   { key: "openrouter", label: "OpenRouter fallback" },
   { key: "groq", label: "Groq fallback" },
+  { key: "gemini", label: "Gemini fallback" },
   { key: "navy", label: "Navy fallback" },
   { key: "openai", label: "OpenAI fallback" },
   { key: "githubPat", label: "GitHub fine-grained PAT (env)" },
