@@ -2,10 +2,12 @@
 // Reads the full HTML (not visible text) and headers for GitHub links, authors,
 // handles and domain clues, then checks GitHub users + repos (fuzzy username
 // matches, repo homepage/name/description matches) and returns ranked evidence.
+// GitHub lookups go through ghlookup: API first, public github.com pages when the API is limited.
 
 import type { ToolDef } from "./ai";
 import { isBlockedHost } from "./search";
 import { getToken } from "./github";
+import { createGhLookup } from "./ghlookup";
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
@@ -15,7 +17,7 @@ export const findRepoToolDef: ToolDef = {
   function: {
     name: "find_site_repo",
     description:
-      "Find the GitHub repo (owner/name) behind a public website. Fetches the site, reads its FULL HTML, headers, meta tags, comments and linked JS, pulls GitHub links, authors, handles and domain clues, then searches GitHub users and repos (including close username matches and repo homepage matches) and returns ranked candidate repos with evidence. Use this whenever the user asks for the GitHub repo, source code, author or owner of a website URL. Never guess usernames from the title.",
+      "Find the GitHub repo (owner/name) behind a public website. Fetches the site, reads its FULL HTML, headers, meta tags, comments and linked JS, pulls GitHub links, authors, handles and domain clues, then searches GitHub users and repos (including close username matches and repo homepage matches) and returns ranked candidate repos with evidence. If the GitHub API is rate-limited, it reads public github.com profile and repo pages instead. Use this whenever the user asks for the GitHub repo, source code, author or owner of a website URL. Never guess usernames from the title.",
     parameters: {
       type: "object",
       properties: {
@@ -195,34 +197,7 @@ interface Cand {
   pushed_at: string | null;
 }
 
-async function ghGet(path: string, token?: string, timeoutMs = 9000): Promise<{ status: number; data: any }> {
-  const headers: Record<string, string> = {
-    accept: "application/vnd.github+json",
-    "user-agent": "chromed-web",
-    "x-github-api-version": "2022-11-28",
-  };
-  if (token) headers.authorization = `Bearer ${token}`;
-  try {
-    const res = await fetch("https://api.github.com" + path, { headers, signal: AbortSignal.timeout(timeoutMs) });
-    let data: any = null;
-    try {
-      data = await res.json();
-    } catch {}
-    return { status: res.status, data };
-  } catch {
-    return { status: 0, data: null };
-  }
-}
-
-async function ghGetAuth(path: string, token?: string): Promise<{ status: number; data: any }> {
-  const r = await ghGet(path, token);
-  if (token && (r.status === 401 || r.status === 403) && !/rate limit/i.test(String(r.data?.message || ""))) {
-    return ghGet(path, undefined);
-  }
-  return r;
-}
-
-export async function runFindSiteRepo(rawArgs: string, ctx: { userId?: string }): Promise<string> {
+export async function runFindSiteRepo(rawArgs: string, ctx: { userId?: string }, opts?: { forceHtml?: boolean }): Promise<string> {
   let url = "";
   let hint = "";
   try {
@@ -233,6 +208,7 @@ export async function runFindSiteRepo(rawArgs: string, ctx: { userId?: string })
     return JSON.stringify({ error: "bad JSON arguments" });
   }
   try {
+    const t0 = Date.now();
     const u = new URL(url);
     if (!/^https?:$/.test(u.protocol)) return JSON.stringify({ error: "only http(s) URLs" });
     if (isBlockedHost(u.hostname)) return JSON.stringify({ error: "blocked address" });
@@ -324,6 +300,10 @@ export async function runFindSiteRepo(rawArgs: string, ctx: { userId?: string })
 
     const cands = new Map<string, Cand>();
     const warnings: string[] = [];
+
+    // API first, github.com pages when the API is rate-limited (see ghlookup).
+    const lookup = createGhLookup({ token, forceHtml: Boolean(opts?.forceHtml), warnings });
+
     const addRepoScore = (repo: any, items: { text: string; points: number }[]) => {
       const full = String(repo?.full_name || "").trim();
       if (!full) return;
@@ -393,20 +373,19 @@ export async function runFindSiteRepo(rawArgs: string, ctx: { userId?: string })
 
     const strong = () => [...cands.values()].some((c) => c.score >= 100);
     const checkedUsers = new Set<string>();
+    const repoHint = {
+      linked: new Set([...gh.repos.values()].map((r) => `${r.owner}/${r.repo}`.toLowerCase())),
+      words: [...titleWords, ...hostLabels],
+    };
 
     // 1) Owners linked directly from the site HTML / JS (strongest clue).
     const directOwners = [...gh.owners.values()].slice(0, 4);
     for (const login of directOwners) {
       checkedUsers.add(login.toLowerCase());
-      const profRes = await ghGetAuth(`/users/${encodeURIComponent(login)}`, token);
-      if (profRes.status === 403 || profRes.status === 429) warnings.push("github rate-limited (add a GitHub token for more)");
-      if (profRes.status === 0) warnings.push("github unreachable");
-      const user = profRes.status === 200 ? profRes.data : null;
+      const user = await lookup.user(login);
       const properLogin = String(user?.login || login);
       const baseItems = [{ text: `site links to github.com/${login}`, points: 45 }];
-      const reposRes = await ghGetAuth(`/users/${encodeURIComponent(properLogin)}/repos?per_page=100&sort=pushed`, token);
-      const repos: any[] = Array.isArray(reposRes.data) ? reposRes.data : [];
-      if (reposRes.status === 403 || reposRes.status === 429) warnings.push("github rate-limited (add a GitHub token for more)");
+      const repos = await lookup.reposFor(properLogin, repoHint, 4);
       for (const repo of repos) {
         const items = [...profileItems(properLogin, user, baseItems), ...repoMatchItems(repo)];
         const linkedKey = `${properLogin.toLowerCase()}/${String(repo.name || "").toLowerCase()}`;
@@ -423,15 +402,10 @@ export async function runFindSiteRepo(rawArgs: string, ctx: { userId?: string })
         const g = cleanHandle(guess);
         if (!g || checkedUsers.has(g)) continue;
         const users: any[] = [];
-        const direct = await ghGetAuth(`/users/${encodeURIComponent(g)}`, token);
-        if (direct.status === 200 && direct.data?.login && nameSim(direct.data.login, guess) >= 0.7) users.push(direct.data);
-        if (direct.status === 403 || direct.status === 429) warnings.push("github rate-limited (add a GitHub token for more)");
-        if (direct.status !== 0 && direct.status !== 403 && direct.status !== 429) {
-          const sr = await ghGetAuth(`/search/users?q=${encodeURIComponent(guess)}&per_page=8`, token);
-          searches++;
-          if (sr.status === 200 && Array.isArray(sr.data?.items)) users.push(...sr.data.items);
-          else if (sr.status === 403 || sr.status === 429) warnings.push("github user search rate-limited");
-        }
+        const directUser = await lookup.user(g);
+        if (directUser?.login && nameSim(directUser.login, guess) >= 0.7) users.push(directUser);
+        users.push(...(await lookup.userSearch(guess)));
+        searches++;
         const rankedUsers = users
           .filter((x) => x?.login && !checkedUsers.has(String(x.login).toLowerCase()))
           .map((x) => ({ u: x, s: nameSim(x.login, guess) }))
@@ -444,17 +418,14 @@ export async function runFindSiteRepo(rawArgs: string, ctx: { userId?: string })
           if (doneInGuess.has(login.toLowerCase())) continue;
           doneInGuess.add(login.toLowerCase());
           checkedUsers.add(login.toLowerCase());
-          const profRes = await ghGetAuth(`/users/${encodeURIComponent(login)}`, token);
-          const full = profRes.status === 200 ? profRes.data : u;
+          const full = (await lookup.user(login)) || u;
           const baseItems = [
             {
               text: `GitHub user ${login} is a close match for site clue "${guess}" (${Math.round(s * 100)}% similar)`,
               points: Math.round(12 + s * 15),
             },
           ];
-          const reposRes = await ghGetAuth(`/users/${encodeURIComponent(login)}/repos?per_page=100&sort=pushed`, token);
-          const repos: any[] = Array.isArray(reposRes.data) ? reposRes.data : [];
-          if (reposRes.status === 403 || reposRes.status === 429) warnings.push("github rate-limited (add a GitHub token for more)");
+          const repos = await lookup.reposFor(login, repoHint, 4);
           for (const repo of repos) {
             const items = [...profileItems(login, full, baseItems), ...repoMatchItems(repo)];
             const linkedKey = `${login.toLowerCase()}/${String(repo.name || "").toLowerCase()}`;
@@ -471,21 +442,34 @@ export async function runFindSiteRepo(rawArgs: string, ctx: { userId?: string })
       const queries = [...new Set([siteHost, brand].filter((q) => q && q.length >= 3))].slice(0, 2);
       for (const q of queries) {
         if (strong()) break;
-        const sr = await ghGetAuth(`/search/repositories?q=${encodeURIComponent(q)}&per_page=8`, token);
-        if (sr.status === 200 && Array.isArray(sr.data?.items)) {
-          for (const repo of sr.data.items) {
-            const hpRaw = String(repo.homepage || "").trim();
-            const hp = hpRaw ? hostOf(/^https?:\/\//i.test(hpRaw) ? hpRaw : "https://" + hpRaw) : "";
-            const hpMatch = Boolean(hp && (hp === siteHost || siteHost.endsWith("." + hp) || hp.endsWith("." + siteHost)));
-            const brandL = cleanHandle(brand);
-            const nameL = cleanHandle(String(repo.name || ""));
-            // Only trust a search hit when the repo homepage matches the site or the repo name is the brand itself.
-            if (!hpMatch && !(brandL.length >= 4 && nameL === brandL)) continue;
-            const items = repoMatchItems(repo);
-            items.push({ text: `GitHub repo search for "${q}" returned it`, points: 10 });
-            addRepoScore(repo, items);
-          }
-        } else if (sr.status === 403 || sr.status === 429) warnings.push("github repo search rate-limited");
+        const sr = await lookup.repoSearch(q);
+        for (const rawRepo of sr.slice(0, 8)) {
+          const repo = await lookup.repoInfo(rawRepo, 8);
+          const hpRaw = String(repo.homepage || "").trim();
+          const hp = hpRaw ? hostOf(/^https?:\/\//i.test(hpRaw) ? hpRaw : "https://" + hpRaw) : "";
+          const hpMatch = Boolean(hp && (hp === siteHost || siteHost.endsWith("." + hp) || hp.endsWith("." + siteHost)));
+          const brandL = cleanHandle(brand);
+          const nameL = cleanHandle(String(repo.name || ""));
+          // Only trust a search hit when the repo homepage matches the site or the repo name is the brand itself.
+          if (!hpMatch && !(brandL.length >= 4 && nameL === brandL)) continue;
+          const items = repoMatchItems(repo);
+          items.push({ text: `GitHub repo search for "${q}" returned it`, points: 10 });
+          addRepoScore(repo, items);
+        }
+      }
+    }
+
+    // 4) Free clues when the API is limited and nothing strong yet: public web search for the domain on github.com.
+    if (!strong() && cands.size < 2 && lookup.limited() && Date.now() - t0 < 10000) {
+      const brandQ = title.split(/[|—–·•:]/)[0].trim();
+      const queries = [...new Set([siteHost, brandQ].filter((q) => q && q.length >= 3))].slice(0, 2);
+      for (const q of queries) {
+        if (strong() || Date.now() - t0 > 18000) break;
+        const repo = await lookup.webClueRepo(q);
+        if (!repo || cands.has(String(repo.full_name || "").toLowerCase())) continue;
+        const items = repoMatchItems(repo);
+        items.push({ text: `GitHub result from public web search for "${q}"`, points: 10 });
+        addRepoScore(repo, items);
       }
     }
 
