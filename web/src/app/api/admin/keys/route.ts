@@ -40,6 +40,7 @@ export async function PATCH(req: Request) {
   const k = normalizeKey(b.key);
   const doc = await getKey(k);
   if (!doc) return bad("key not found", 404);
+  if (b.active === true && doc.locked) return bad("that key is locked (its owner hit the 5-key limit) — delete it instead", 403);
   const patch: Record<string, any> = {};
   if (b.active !== undefined) patch.active = Boolean(b.active);
   if (b.label !== undefined) patch.label = String(b.label || "").trim().slice(0, 60);

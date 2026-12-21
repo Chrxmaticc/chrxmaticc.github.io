@@ -48,6 +48,7 @@ export async function GET() {
       maxUses: Number(k.maxUses) || 1,
       uses: Number(k.uses) || 0,
       active: k.active !== false,
+      locked: Boolean(k.locked),
       usedByEmail: String(k.usedByEmail || ""),
       usedAt: k.usedAt ? Number(k.usedAt) : 0,
       createdAt: Number(k.createdAt) || 0,

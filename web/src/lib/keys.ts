@@ -2,9 +2,11 @@
 // Keys live in the shared "access_keys" collection, with the key itself as the id.
 
 import crypto from "node:crypto";
-import { get, insert, list, update } from "./store";
+import { get, getSetting, insert, list, setSetting, update } from "./store";
 
 export const KEY_PREFIX = "CHRM-";
+/** Lifetime limit of invite keys one account can make. */
+export const USER_KEY_LIMIT = 5;
 const KEY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 export interface AccessKeyDoc {
@@ -17,6 +19,9 @@ export interface AccessKeyDoc {
   maxUses: number;
   uses: number;
   active: boolean;
+  /** Locked keys cannot be used, deleted or turned back on. All of an account's keys lock at the 5-key limit. */
+  locked?: boolean;
+  lockedAt?: number | null;
   usedBy?: string | null;
   usedByEmail?: string | null;
   usedAt?: number | null;
@@ -126,6 +131,7 @@ export function keyProblem(doc: AccessKeyDoc | null, raw: unknown): string {
   if (!k) return "enter your beta access key";
   if (!k.startsWith(KEY_PREFIX)) return "access keys start with CHRM-";
   if (!doc) return "that access key is not valid";
+  if (doc.locked) return "that access key is locked";
   if ((doc.uses || 0) >= (doc.maxUses || 1)) return "that access key was already used";
   if (doc.active === false) return "that access key was turned off";
   return "";
@@ -149,4 +155,35 @@ export async function redeemKey(
     active: nextUses < (doc!.maxUses || 1),
   });
   return { key: (updated || doc) as AccessKeyDoc };
+}
+
+/** Lifetime count of invite keys made by one account. Deleted keys still count. */
+export async function userKeysMade(userId: string): Promise<number> {
+  const stored = Number(await getSetting(userId, "keysMade", 0)) || 0;
+  const rows = (await listKeys(500)).filter((k) => k.createdBy === userId);
+  return Math.max(stored, rows.length);
+}
+
+/** Record that an account made one more key (for life). */
+export async function setUserKeysMade(userId: string, count: number): Promise<void> {
+  await setSetting(userId, "keysMade", Math.max(0, Math.floor(count)));
+}
+
+/** Lock every invite key an account made. Locked keys stop working right away. */
+export async function lockUserKeys(userId: string): Promise<AccessKeyDoc[]> {
+  const mine = (await listKeys(500)).filter((k) => k.createdBy === userId);
+  const out: AccessKeyDoc[] = [];
+  for (const k of mine) {
+    if (k.locked) {
+      out.push(k);
+      continue;
+    }
+    const updated = await update("access_keys", k.key || k.id, {
+      locked: true,
+      lockedAt: Date.now(),
+      active: false,
+    });
+    out.push((updated || { ...k, locked: true, active: false }) as AccessKeyDoc);
+  }
+  return out;
 }
