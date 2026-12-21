@@ -31,6 +31,8 @@ export interface ChatResult {
 export interface StreamCallbacks {
   onReasoning?: (delta: string) => void;
   onContent?: (delta: string) => void;
+  /** Called when a provider fails mid-stream and a fresh attempt starts, so the UI can clear partial text. */
+  onReset?: () => void;
 }
 
 const UA =
@@ -455,6 +457,8 @@ interface EndpointOpts {
   maxTokens: number;
   tools?: ToolDef[];
   signal?: AbortSignal;
+  /** Total time this call may take (covers the whole stream). */
+  timeoutMs?: number;
 }
 
 function buildBody(ep: Endpoint, messages: ChatMsg[], opts: EndpointOpts, stream: boolean): Record<string, unknown> {
@@ -473,7 +477,7 @@ function buildBody(ep: Endpoint, messages: ChatMsg[], opts: EndpointOpts, stream
 }
 
 function endpointSignal(ep: Endpoint, opts: EndpointOpts): AbortSignal {
-  const timeout = AbortSignal.timeout(ep.name.startsWith("kilo:") ? 30000 : 50000);
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? (ep.name.startsWith("kilo:") ? 45000 : 50000));
   return opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
 }
 
@@ -638,6 +642,8 @@ export interface ChatOptions {
   stream?: StreamCallbacks;
   /** Lets the caller cancel the request (stop button). */
   signal?: AbortSignal;
+  /** Total time budget for one model call (covers the whole streamed response). */
+  timeoutMs?: number;
 }
 
 export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOptions = {}): Promise<ChatResult> {
@@ -667,12 +673,27 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
     if (!row.kiloFirst && allow("kilo")) eps.push(...kilo.slice(0, 2));
 
     for (const ep of eps) {
+      let sent = 0;
+      const stream = wantStream
+        ? {
+            onReasoning: (d: string) => {
+              sent++;
+              wantStream.onReasoning?.(d);
+            },
+            onContent: (d: string) => {
+              sent++;
+              wantStream.onContent?.(d);
+            },
+          }
+        : null;
       try {
-        const base: EndpointOpts = { temperature, maxTokens, tools: opts.tools, signal: opts.signal };
-        if (wantStream) return await tryEndpointStream(ep, messages, { ...base, stream: wantStream });
+        const base: EndpointOpts = { temperature, maxTokens, tools: opts.tools, signal: opts.signal, timeoutMs: opts.timeoutMs };
+        if (stream) return await tryEndpointStream(ep, messages, { ...base, stream });
         return await tryEndpoint(ep, messages, base);
       } catch (e: any) {
         if (opts.signal?.aborted) throw e;
+        // A provider died after it already streamed some text: tell the UI to clear that partial text before the next model starts.
+        if (stream && sent > 0) wantStream?.onReset?.();
         errors.push(e?.message || String(e));
       }
     }
