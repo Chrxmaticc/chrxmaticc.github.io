@@ -306,7 +306,7 @@ export default function AdminPage() {
                             {k.uses}/{k.maxUses} uses{k.usedByEmail ? ` · used by ${k.usedByEmail}` : ""}{k.label ? ` · ${k.label}` : ""}
                           </small>
                         </div>
-                        <Tag on={k.active && k.uses < k.maxUses}>{k.uses >= k.maxUses ? "used" : k.active ? "unused" : "off"}</Tag>
+                        <Tag on={!k.locked && k.active && k.uses < k.maxUses}>{k.uses >= k.maxUses ? "used" : k.locked ? "locked" : k.active ? "unused" : "off"}</Tag>
                       </div>
                     ))}
                   </div>
@@ -452,6 +452,7 @@ export default function AdminPage() {
                   <div className="list">
                     {keys.map((k) => {
                       const used = k.uses >= k.maxUses;
+                      const locked = Boolean(k.locked);
                       return (
                         <div className="admin-row" key={k.key}>
                           <div className="grow">
@@ -459,11 +460,11 @@ export default function AdminPage() {
                             <small>
                               {k.uses}/{k.maxUses} uses{k.usedByEmail ? ` · used by ${k.usedByEmail} (${fmt(k.usedAt)})` : ""}{k.label ? ` · ${k.label}` : ""}
                             </small>
-                            <small>made by {k.createdBy === "admin" ? "admin" : k.createdByEmail || "a user"} · {fmt(k.createdAt)}</small>
+                            <small>made by {k.createdBy === "admin" ? "admin" : k.createdByEmail || "a user"} · {fmt(k.createdAt)}{locked ? " · locked (5-key limit)" : ""}</small>
                           </div>
-                          <Tag on={k.active && !used}>{used ? "used" : k.active ? "unused" : "off"}</Tag>
+                          <Tag on={!locked && k.active && !used}>{used ? "used" : locked ? "locked" : k.active ? "unused" : "off"}</Tag>
                           <div className="rowflex">
-                            {!used && (
+                            {!used && !locked && (
                               <button type="button" className="btn sm" onClick={() => keyAction(k.key, "toggle", k.active)}>
                                 {k.active ? "turn off" : "turn on"}
                               </button>
