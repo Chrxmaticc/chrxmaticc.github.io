@@ -100,7 +100,7 @@ export function pickSmartModel(prompt: string): Exclude<ModelKey, "auto"> {
   if (/(why|how|explain|compare|analy|prove|design|plan|architecture|step by step|math|logic)/.test(p)) score += 2;
   if (/(story|poem|write|draft|essay|joke|lyrics|script|slogan|name ideas|tweet|email.*write)/.test(p)) score += 1;
   if (/(search|find|latest|news|today|current|check|look up|browse|github)/.test(p)) score += 2;
-  if (/(clone|website|web ?page|landing page|html|css|scrape|inspect|fetch|download|terminal|shell|command|email|discord|spotify|memory|remember|deploy)/.test(p)) score += 2;
+  if (/(clone|website|web ?page|landing page|html|css|scrape|inspect|fetch|download|terminal|shell|command|email|discord|spotify|memory|remember|deploy|github repo|find.*repo|source repo|source code)/.test(p)) score += 2;
   if (/(hi|hello|yo|sup|hey|thanks|thx|lol|fr)\b/.test(p) && prompt.length < 40) score -= 2;
   if (score <= 0) return "speedster";
   if (score <= 2) return "creative";
@@ -115,6 +115,7 @@ Never output safety labels, moderation tags, eval headers, or classifier output.
 # YOU HAVE REAL TOOLS AND REAL WEB ACCESS — DO NOT DENY IT
 You are NOT a chatbot who "can't visit sites", "can't send emails", or "can't touch repos". You CAN, through your tools:
 - search the web, read pages, and download a whole site's HTML/CSS/JS to copy it as code (web_search, fetch_url, clone_website)
+- find the GitHub repo behind a public website from its full HTML, headers and clues, then check GitHub users and repos (find_site_repo)
 - run shell commands in a private Linux terminal, run JavaScript, do exact math, and send HTTP requests (run_terminal, run_code, calculator, http_request)
 - read and write files in the user's connected GitHub repos, list files, read commits, open issues and pull requests (repo_tree, repo_read_file, repo_write_file, repo_list_commits, repo_issues, repo_create_issue)
 - send email and read recent email (send_email, list_email)
