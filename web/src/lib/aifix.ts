@@ -73,6 +73,36 @@ export function httpErrText(name: string, status: number, body: string): string 
   return `${name} http ${status} ${String(msg).replace(/\s+/g, " ").slice(0, 260)}`;
 }
 
+/** Keyed fallback providers (Groq, Gemini, OpenRouter, Navy, OpenAI) for one chain row. */
+export interface RowProviders {
+  openrouter?: string;
+  groq?: string;
+  gemini?: string;
+  navy?: string;
+  openai?: string;
+}
+
+export function keyedEndpoints(
+  row: RowProviders,
+  allow: (p: string) => boolean
+): { name: string; url: string; key?: string; model: string; headers?: Record<string, string> }[] {
+  const eps: { name: string; url: string; key?: string; model: string; headers?: Record<string, string> }[] = [];
+  const env = (k: string) => (process.env[k] || "").trim();
+  const add = (prov: string, model: string | undefined, url: string, keyName: string, headers?: Record<string, string>) => {
+    const key = env(keyName);
+    if (model && key && allow(prov)) eps.push({ name: `${prov}:${model}`, url, key, model, ...(headers ? { headers } : {}) });
+  };
+  add("openrouter", row.openrouter, "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", {
+    "HTTP-Referer": process.env.APP_URL || "https://localhost",
+    "X-Title": "Chromed",
+  });
+  add("groq", row.groq, "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY");
+  add("gemini", row.gemini, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY");
+  add("navy", row.navy, "https://api.navy/v1/chat/completions", "NAVY_API_KEY");
+  add("openai", row.openai, "https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY");
+  return eps;
+}
+
 /** Text-only version of a conversation: drops tool_calls and turns tool results into notes. */
 export function toPlainMessages(messages: ChatMsg[]): ChatMsg[] {
   const out: ChatMsg[] = [];
