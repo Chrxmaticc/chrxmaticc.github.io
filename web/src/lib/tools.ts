@@ -100,7 +100,7 @@ function runProc(bin: string, args: string[], cwd: string, timeoutMs: number) {
 const TOOLS: Tool[] = [
   {
     name: "web_search",
-    description: "Search the web for real results: Google first (when GOOGLE_API_KEY + GOOGLE_CSE_ID are set), then DuckDuckGo and Bing. Wikipedia links go to the end of the list. Returns titles, urls, snippets, and the source engine. Use this for facts about songs, albums, artists, people, news and events before you answer.",
+    description: "Search the web for real results: Google first (when GOOGLE_API_KEY + GOOGLE_CSE_ID are set), then DuckDuckGo, Bing, SearXNG, and a keyless music lookup (iTunes + Deezer) that returns the song, artist and album. Wikipedia links go to the end of the list. Returns titles, urls, snippets, and the source engine. Use this for facts about songs, albums, artists, people, news and events before you answer. If the result has an error and no results, the search failed (engines blocked or down): tell the user that, and never say a song, album, artist or thing does not exist because a search failed.",
     parameters: obj({ query: { type: "string", description: "search query" } }, ["query"]),
     async run(args) {
       return webSearch(String(args.query || ""), 6);
