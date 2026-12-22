@@ -62,6 +62,17 @@ export async function savePat(userId: string, raw: string): Promise<GhToken> {
   return t;
 }
 
+export class GhError extends Error {
+  status: number;
+  /** The message GitHub sent, without the "github <status>: " prefix. */
+  raw: string;
+  constructor(status: number, message: string, raw = "") {
+    super(message);
+    this.status = status;
+    this.raw = raw || message;
+  }
+}
+
 export async function gh<T = any>(pathname: string, token: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(API + pathname, {
     ...init,
@@ -81,18 +92,20 @@ export async function gh<T = any>(pathname: string, token: string, init: Request
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
-    data = { message: text.slice(0, 200) };
+    data = { message: text.slice(0, 400) };
   }
-  if (!res.ok) throw new GhError(res.status, `github ${res.status}: ${data?.message || text.slice(0, 160)}`);
+  if (!res.ok) {
+    const msg = String(data?.message || text.slice(0, 300) || `http ${res.status}`).trim();
+    const extra = Array.isArray(data?.errors)
+      ? data.errors
+          .map((x: any) => (typeof x === "string" ? x : x?.message || x?.code || JSON.stringify(x)))
+          .filter(Boolean)
+          .join("; ")
+      : "";
+    const raw = extra && !msg.includes(extra) ? `${msg} (${extra})` : msg;
+    throw new GhError(res.status, `github ${res.status}: ${raw}`, raw);
+  }
   return data as T;
-}
-
-export class GhError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
 }
 
 function tokenSource(token: string) {
@@ -101,9 +114,12 @@ function tokenSource(token: string) {
     : "the token saved in the GitHub panel";
 }
 
-/** Turn a GitHub write 403 into a message that says what to fix. */
+/** Turn a GitHub write error into a message with the exact GitHub error and what to fix. */
 async function explainWriteError(owner: string, name: string, pathname: string, branch: string, token: string, e: any): Promise<string> {
-  const raw = String(e?.message || e || "forbidden").replace(/^github \d+: /, "");
+  const status = Number(e?.status) || 0;
+  const raw = String(e?.raw || e?.message || e || "unknown error")
+    .replace(/^github \d+: /, "")
+    .trim();
   const src = tokenSource(token);
   let login = "";
   let push: boolean | undefined;
@@ -116,13 +132,42 @@ async function explainWriteError(owner: string, name: string, pathname: string, 
     if (typeof r?.permissions?.push === "boolean") push = r.permissions.push;
   } catch {}
   const who = login ? `@${login}` : "the token";
-  if (/workflow/i.test(raw) && /^\.github\/workflows\//i.test(pathname)) {
-    return `github 403: ${who} (${src}) cannot change workflow files in ${owner}/${name}. Add "Workflows: Read and write" to the fine-grained token, then retry. raw: ${raw}`;
+  const where = pathname ? `${owner}/${name} → ${pathname}` : `${owner}/${name}`;
+  const said = `GitHub said: ${raw}`;
+  if (status === 401) {
+    return `commit failed — github 401: ${who} (${src}) is not signed in or the token expired. Fix: make a new fine-grained personal access token (it starts with github_pat_) in the GitHub panel, then retry. ${said}`;
   }
-  if (push === false) {
-    return `github 403: ${who} (${src}) can read ${owner}/${name} but has no write access. Fix the fine-grained token: Repository access = All repositories (or add ${owner}/${name}); Repository permissions = Contents: Read and write. Then retry the commit. raw: ${raw}`;
+  if (status === 403) {
+    if (/rate limit/i.test(raw)) {
+      return `commit failed — github 403: GitHub rate-limited ${who} (${src}). Fix: wait about a minute, then retry the commit. ${said}`;
+    }
+    if (/\bsaml\b|\bsso\b/i.test(raw)) {
+      return `commit failed — github 403: ${who} (${src}) is not authorized for SSO on ${owner}. Fix: open the fine-grained token in GitHub settings and press "Enable SSO" / authorize it for the organization, then retry. ${said}`;
+    }
+    if (/workflow/i.test(raw) || /^\.github\/workflows\//i.test(pathname)) {
+      return `commit failed — github 403: ${who} (${src}) cannot change workflow files in ${where}. Fix: add "Workflows: Read and write" to the fine-grained token, then retry. ${said}`;
+    }
+    if (/protected branch|required status check|must be made through a pull request|branch protection/i.test(raw)) {
+      return `commit failed — github 403: branch${branch ? ` ${branch}` : ""} in ${owner}/${name} is protected. Fix: commit to a new branch and open a pull request, or loosen the branch protection rule on ${branch || "the branch"}. ${said}`;
+    }
+    if (push === false) {
+      return `commit failed — github 403: ${who} (${src}) can read ${owner}/${name} but has no write access. Fix the fine-grained token: Repository access = All repositories (or add ${owner}/${name}); Repository permissions → Contents: Read and write. Then retry the commit. ${said}`;
+    }
+    return `commit failed — github 403: ${where} refused the write from ${who} (${src}). Fix: check that the fine-grained token has Contents: Read and write for ${owner}/${name}, and that branch protection${branch ? ` on ${branch}` : ""} allows commits. ${said}`;
   }
-  return `github 403: ${owner}/${name} refused the write from ${who} (${src}). Check that the fine-grained token has Contents: Read and write and that branch protection${branch ? ` on ${branch}` : ""} allows commits. raw: ${raw}`;
+  if (status === 404) {
+    return `commit failed — github 404: ${where}${branch ? ` on branch ${branch}` : ""} was not found. Fix: check the repo owner/name and branch; the fine-grained token needs Repository access to ${owner}/${name} and Contents: Read and write. ${said}`;
+  }
+  if (status === 409) {
+    return `commit failed — github 409: ${pathname || "the file"} changed on GitHub while chromed was editing it. Fix: retry the commit so it reads the newest version first. ${said}`;
+  }
+  if (status === 422) {
+    if (/branch|reference/i.test(raw) && /not found|does not exist|invalid|missing/i.test(raw)) {
+      return `commit failed — github 422: branch${branch ? ` ${branch}` : ""} does not exist in ${owner}/${name}. Fix: create the branch on GitHub or commit to the default branch. ${said}`;
+    }
+    return `commit failed — github 422: GitHub rejected the commit to ${where}${branch ? ` on branch ${branch}` : ""}. Fix: check the file path and branch name, and make sure the file is not empty. ${said}`;
+  }
+  return `commit failed — github ${status || "error"} on ${where}: ${raw}. Fix: check the GitHub connection in the GitHub panel and retry.`;
 }
 
 export interface Repo {
@@ -190,8 +235,7 @@ export async function writeFile(repo: string, pathname: string, content: string,
       }),
     });
   } catch (e: any) {
-    if (e?.status === 403) throw new Error(await explainWriteError(owner, name, pathname, branch, token, e));
-    throw e;
+    throw new Error(await explainWriteError(owner, name, pathname, branch, token, e));
   }
   return { commit: r.commit?.sha, url: r.commit?.html_url, path: pathname };
 }
@@ -225,11 +269,7 @@ export async function createIssue(repo: string, title: string, body: string, tok
       body: JSON.stringify({ title, body }),
     });
   } catch (e: any) {
-    if (e?.status === 403) {
-      const raw = String(e.message || "").replace(/^github \d+: /, "");
-      throw new Error(`github 403: ${tokenSource(token)} cannot open issues in ${owner}/${name}. Give the fine-grained token Repository permission "Issues: Read and write". raw: ${raw}`);
-    }
-    throw e;
+    throw new Error(await explainWriteError(owner, name, "", "", token, e));
   }
   return { number: r.number, url: r.html_url };
 }
