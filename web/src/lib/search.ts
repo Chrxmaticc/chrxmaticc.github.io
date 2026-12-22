@@ -385,7 +385,8 @@ export function isBlockedHost(hostname: string) {
   );
 }
 
-export async function fetchUrl(url: string) {
+export async function fetchUrl(url: string, maxChars = 8000) {
+  const limit = Math.min(30000, Math.max(500, Math.floor(Number(maxChars) || 8000)));
   try {
     const u = new URL(url);
     if (!/^https?:$/.test(u.protocol)) return { url, error: "only http(s) URLs" };
@@ -402,10 +403,24 @@ export async function fetchUrl(url: string) {
     const ct = res.headers.get("content-type") || "";
     const raw = await res.text();
     let text: string;
-    if (ct.includes("json")) text = JSON.stringify(JSON.parse(raw), null, 1);
-    else if (ct.includes("html")) text = htmlToText(raw);
+    if (ct.includes("json")) {
+      try {
+        text = JSON.stringify(JSON.parse(raw), null, 1);
+      } catch {
+        text = raw;
+      }
+    } else if (ct.includes("html")) text = htmlToText(raw);
     else text = raw;
-    return { url: res.url || url, status: res.status, contentType: ct, text: text.slice(0, 8000), truncated: text.length > 8000 };
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw);
+    const title = ct.includes("html") && titleMatch ? decode(titleMatch[1]).slice(0, 160) : "";
+    return {
+      url: res.url || url,
+      status: res.status,
+      contentType: ct,
+      ...(title ? { title } : {}),
+      text: text.slice(0, limit),
+      truncated: text.length > limit,
+    };
   } catch (e: any) {
     return { url, error: e?.message || "fetch failed" };
   }
