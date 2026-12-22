@@ -40,7 +40,7 @@ export async function recentEmail(max = 10) {
     from: r.from,
     subject: r.subject,
     preview: String(r.text || "").slice(0, 500),
-    date: r.date || new Date().toISOString(),
+    date: r.date || new Date(r.createdAt).toISOString(),
   }));
 }
 
