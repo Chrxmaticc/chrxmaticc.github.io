@@ -3,6 +3,7 @@ import "./globals.css";
 import "./extra.css";
 import "./polish.css";
 import "./theme.css";
+import { ModeToggle } from "./mode-toggle";
 
 export const metadata: Metadata = {
   title: "chromed — ai, unlimited",
@@ -29,7 +30,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           rel="stylesheet"
         />
       </head>
-      <body>{children}</body>
+      <body>
+        {children}
+        <ModeToggle />
+      </body>
     </html>
   );
 }
