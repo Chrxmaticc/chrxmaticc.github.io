@@ -40,7 +40,7 @@ export async function recentEmail(max = 10) {
     from: r.from,
     subject: r.subject,
     preview: String(r.text || "").slice(0, 500),
-    date: r.date || new Date(r.createdAt).toISOString(),
+    date: r.date || new Date().toISOString(),
   }));
 }
 
@@ -66,13 +66,33 @@ export function verifyWebhook(raw: string, headers: Headers): boolean {
 export async function ingestInbound(payload: any) {
   // Resend "email.received" event shape (best effort; fields are read loosely).
   const d = payload?.data || payload || {};
-  const from = d.from || (Array.isArray(d.from_) ? d.from_.address : d.from_?.address) || "unknown";
-  const subject = d.subject || "(no subject)";
-  const text = d.text || d.html?.replace(/<[^>]+>/g, " ") || payload?.text || "";
+  const emailId = String(d.email_id || d.id || "");
+  let from = d.from || (Array.isArray(d.from_) ? d.from_.address : d.from_?.address) || "unknown";
+  let subject = d.subject || "";
+  let body = String(d.text || "");
+  let html = String(d.html || "");
+  // Resend webhooks carry metadata only, not the body. Fetch the full email from the Receiving API.
+  if (!body && !html && emailId && process.env.RESEND_API_KEY) {
+    try {
+      const res = await fetch(`${RESEND}/emails/receiving/${encodeURIComponent(emailId)}`, {
+        headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}` },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (res.ok) {
+        const m: any = await res.json();
+        body = String(m.text || "");
+        html = String(m.html || "");
+        subject = subject || String(m.subject || "");
+        if (!d.from && m.from) from = m.from;
+      }
+    } catch {}
+  }
+  const text = body || html.replace(/<[^>]+>/g, " ") || String(payload?.text || "");
   return insert("email_inbox", {
+    emailId,
     from: String(from).slice(0, 300),
-    subject: String(subject).slice(0, 300),
-    text: String(text).slice(0, 8000),
+    subject: String(subject || "(no subject)").slice(0, 300),
+    text: text.replace(/\s+/g, " ").trim().slice(0, 8000),
     date: d.created_at || new Date().toISOString(),
   });
 }
