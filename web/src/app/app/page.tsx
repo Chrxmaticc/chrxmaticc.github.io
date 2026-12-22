@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { MODE_LIST, MODEL_LIST } from "@/lib/personality";
+import { EFFORT_LIST, DEFAULT_EFFORT, type EffortKey } from "@/lib/effort";
 import { BotSigil, ChromedMark, Icon, type IconName } from "../icons";
 import {
   DEFAULT_APPEARANCE,
@@ -55,6 +56,7 @@ export default function AppPage() {
   const [strategy, setStrategy] = useState<Strategy>("single");
   const [modeOverride, setModeOverride] = useState("");
   const [modelOverride, setModelOverride] = useState("");
+  const [effort, setEffort] = useState<EffortKey>(DEFAULT_EFFORT);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [toast, setToast] = useState("");
@@ -70,6 +72,13 @@ export default function AppPage() {
   const abortRef = useRef<AbortController | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragDepth = useRef(0);
+
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem("chromed.effort");
+      if (EFFORT_LIST.some((e) => e.key === v)) setEffort(v as EffortKey);
+    } catch {}
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -365,6 +374,7 @@ export default function AppPage() {
             history: (opts.addUser === false ? messages.filter((m) => !m.pending && (m.kind === "user" || m.kind === "bot") && m.text).slice(0, -2) : messages.filter((m) => !m.pending && (m.kind === "user" || m.kind === "bot") && m.text)).slice(-16).map((m) => ({ kind: m.kind, text: m.text.slice(0, 6000) })),
             ...(modeOverride ? { mode: modeOverride } : {}),
             ...(modelOverride ? { model: modelOverride } : {}),
+            effort,
           }),
         });
         if (!res.ok) {
@@ -579,6 +589,11 @@ export default function AppPage() {
     setDismissPalette(false);
     ask({ display: trimmed, wire: prompt, addUser: true, strategy: nextStrategy });
     return true;
+  }
+
+  function pickEffort(k: EffortKey) {
+    setEffort(k);
+    try { localStorage.setItem("chromed.effort", k); } catch {}
   }
 
   function send(textOverride?: string) {
@@ -1030,6 +1045,26 @@ export default function AppPage() {
                     aria-label="Message chromed"
                     spellCheck={false}
                   />
+                  {strategy === "single" && (
+                    <div className="power-row" role="group" aria-label="Effort level">
+                      <span className="power-label"><Icon name="zap" size={11} /> effort</span>
+                      <div className="power-bar">
+                        {EFFORT_LIST.map((e) => (
+                          <button
+                            key={e.key}
+                            type="button"
+                            className={`power-opt ${e.key === "ultracode" ? "ultra" : ""} ${effort === e.key ? "on" : ""}`}
+                            title={e.blurb}
+                            aria-pressed={effort === e.key}
+                            onClick={() => pickEffort(e.key)}
+                          >
+                            {e.label}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="power-note">{EFFORT_LIST.find((e) => e.key === effort)?.blurb}</span>
+                    </div>
+                  )}
                   <div className="composer-foot">
                     <div className="dock">
                       <Pick
@@ -1179,7 +1214,7 @@ export default function AppPage() {
                   <div className="modal-row static"><span className="mr-cmd"><kbd>esc</kbd></span><span className="mr-hint">close a menu, or stop generating</span></div>
                 </div>
                 <div className="modal-sec" style={{ marginTop: 18 }}>chatbox</div>
-                <p className="modal-p">Drop text or code files on the box to attach them as context (4 files, 200 KB each). Use the dock to switch bot, mode, and model without typing.</p>
+                <p className="modal-p">Drop text or code files on the box to attach them as context (4 files, 200 KB each). Use the dock to switch bot, mode, and model without typing. The effort bar picks how hard it works: Low, Medium, High, or Ultracode (slower, but goes deeper).</p>
               </div>
             </div>
           </div>
@@ -1190,4 +1225,3 @@ export default function AppPage() {
     </div>
   );
 }
-
