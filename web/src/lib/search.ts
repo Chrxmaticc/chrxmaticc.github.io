@@ -1,10 +1,15 @@
 // Web search + page fetch, no API key needed.
 // Search: Google first (Programmable Search JSON API when GOOGLE_API_KEY + GOOGLE_CSE_ID are set,
-// then the plain google.com results page), then DuckDuckGo (HTML, lite) and Bing (RSS, HTML).
+// then the plain google.com results page), then DuckDuckGo (HTML, lite), Bing (RSS, HTML),
+// SearXNG (searxng.world HTML) and a keyless music lookup (iTunes Search API, then Deezer).
 // DuckDuckGo's instant-answer API is NOT used: it only returns Wikipedia abstracts, so the bot
 // answered "who is X" from Wikipedia instead of real web results.
 // Wikipedia hits are moved to the end of the list so real answers come first.
 // Hits that match no query word are dropped (some engines return junk on server IPs).
+// Checked from the server: DuckDuckGo, Bing, SearXNG (searxng.world), iTunes and Deezer answer
+// without a key; the chain stops at the first engine that gives real results.
+// If every engine fails, webSearch returns an error that says the search failed (not that the
+// thing does not exist), so the bot does not tell the user a real song or album is fake.
 // Fetch: strips HTML to text.
 
 const UA =
@@ -247,6 +252,62 @@ function parseBingHtml(html: string, max: number): SearchHit[] {
   return out;
 }
 
+/** SearXNG public instance HTML results (searxng.world). <article class="result ..."> blocks. */
+function parseSearxng(html: string, max: number): SearchHit[] {
+  const out: SearchHit[] = [];
+  const blocks = html.split(/<article class="result/i).slice(1);
+  for (const b of blocks) {
+    if (out.length >= max) break;
+    const a = b.match(/<h3[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!a) continue;
+    const url = a[1].replace(/&amp;/g, "&");
+    const title = decode(a[2]);
+    if (!title || !/^https?:\/\//i.test(url) || out.some((x) => x.url === url)) continue;
+    const sn = b.match(/<p[^>]*class="[^"]*(?:result__snippet|content)[^"]*"[^>]*>([\s\S]*?)<\/p>/i);
+    out.push({ title: title.slice(0, 160), url, snippet: sn ? decode(sn[1]).slice(0, 300) : "" });
+  }
+  return out;
+}
+
+/** Apple iTunes Search API (free, no key). Best for songs, albums and artists: gives song, artist and album. */
+function parseItunes(json: any, max: number): SearchHit[] {
+  const out: SearchHit[] = [];
+  for (const it of Array.isArray(json?.results) ? json.results : []) {
+    const song = String(it?.trackName || it?.collectionName || "");
+    const artist = String(it?.artistName || "");
+    const album = String(it?.collectionName || "");
+    const url = String(it?.trackViewUrl || it?.collectionViewUrl || "");
+    if (!song || !/^https?:\/\//i.test(url)) continue;
+    const title = (album && album !== song ? `${song} - ${artist} (album: ${album})` : `${song} - ${artist}`).trim();
+    const bits = [
+      artist ? `Artist: ${artist}` : "",
+      album ? `Album: ${album}` : "",
+      it?.primaryGenreName ? `Genre: ${it.primaryGenreName}` : "",
+      it?.releaseDate ? `Released: ${String(it.releaseDate).slice(0, 10)}` : "",
+    ].filter(Boolean);
+    out.push({ title: title.slice(0, 160), url, snippet: `${bits.join(". ")}.` });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Deezer public search API (free, no key). Second music lookup: song, artist and album. */
+function parseDeezer(json: any, max: number): SearchHit[] {
+  const out: SearchHit[] = [];
+  for (const it of Array.isArray(json?.data) ? json.data : []) {
+    const song = String(it?.title || "");
+    const artist = String(it?.artist?.name || "");
+    const album = String(it?.album?.title || "");
+    const url = String(it?.link || "");
+    if (!song || !/^https?:\/\//i.test(url)) continue;
+    const title = `${song} - ${artist}${album ? ` (album: ${album})` : ""}`.trim();
+    const snippet = `${artist ? `Artist: ${artist}. ` : ""}${album ? `Album: ${album}. ` : ""}Found on Deezer.`.trim();
+    out.push({ title: title.slice(0, 160), url, snippet });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 export async function webSearch(query: string, max = 6) {
   const q = String(query || "").trim();
   if (!q) return { query: q, results: [] as SearchHit[], error: "empty query" };
@@ -263,16 +324,28 @@ export async function webSearch(query: string, max = 6) {
       headers: { "user-agent": UA, accept: "application/json" },
     });
   }
+  const jsonHeaders = { "user-agent": UA, accept: "application/json" };
   tries.push(
     { name: "google web", url: `https://www.google.com/search?q=${enc}&num=10&hl=en&gbv=1`, parse: parseGoogleHtml },
     { name: "duckduckgo", url: `https://html.duckduckgo.com/html/?q=${enc}`, parse: parseHtml },
     { name: "duckduckgo lite", url: `https://lite.duckduckgo.com/lite/?q=${enc}`, parse: parseLite },
     { name: "bing", url: `https://www.bing.com/search?format=rss&q=${enc}&count=10`, parse: parseBingRss },
-    { name: "bing web", url: `https://www.bing.com/search?q=${enc}&count=10`, parse: parseBingHtml }
+    { name: "bing web", url: `https://www.bing.com/search?q=${enc}&count=10`, parse: parseBingHtml },
+    { name: "searxng", url: `https://searxng.world/search?q=${enc}&language=en`, parse: parseSearxng },
+    { name: "searxng 2", url: `https://searx.namejeff.xyz/search?q=${enc}`, parse: parseSearxng },
+    { name: "itunes", url: `https://itunes.apple.com/search?term=${enc}&limit=10&media=music`, parse: (b, n) => parseItunes(JSON.parse(b), n), headers: jsonHeaders },
+    { name: "deezer", url: `https://api.deezer.com/search?q=${enc}&limit=10`, parse: (b, n) => parseDeezer(JSON.parse(b), n), headers: jsonHeaders }
   );
+  // Stop trying engines after 20 seconds so the tool call does not hang the chat.
+  const stopAt = Date.now() + 20000;
   for (const t of tries) {
+    const left = stopAt - Date.now();
+    if (left < 1200) {
+      fails.push(`${t.name} skipped (time limit)`);
+      continue;
+    }
     try {
-      const res = await fetch(t.url, { headers: t.headers || PAGE_HEADERS, signal: AbortSignal.timeout(9000) });
+      const res = await fetch(t.url, { headers: t.headers || PAGE_HEADERS, signal: AbortSignal.timeout(Math.min(9000, left)) });
       if (!res.ok) {
         fails.push(`${t.name} http ${res.status}`);
         continue;
@@ -290,7 +363,12 @@ export async function webSearch(query: string, max = 6) {
       fails.push(`${t.name} ${e?.name === "TimeoutError" ? "timeout" : e?.message || "failed"}`);
     }
   }
-  return { query: q, results: [] as SearchHit[], error: `no results (${fails.join(", ")})` };
+  return {
+    query: q,
+    results: [] as SearchHit[],
+    error: `web search failed: no engine gave results (${fails.join(", ")})`,
+    note: "This is a search failure, NOT proof that the song, album, artist, person or thing does not exist. Tell the user web search is down right now, and never say the thing does not exist.",
+  };
 }
 
 /** True for localhost and private network hosts, so tools do not call inside the server. */
