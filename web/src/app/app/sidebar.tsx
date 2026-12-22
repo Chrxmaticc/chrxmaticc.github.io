@@ -5,16 +5,17 @@ import { BotSigil, ChromedMark, Icon, type IconName } from "../icons";
 import { SavedChats, type SavedChatMeta } from "./saved-chats";
 import type { Bot, Tab } from "./shared";
 
-const NAV: { key: Tab; label: string; icon: IconName }[] = [
-  { key: "team", label: "Team mode", icon: "users" },
-  { key: "bots", label: "Bots", icon: "bot" },
-  { key: "approvals", label: "Approvals", icon: "shield" },
-  { key: "activity", label: "Activity", icon: "activity" },
-  { key: "github", label: "GitHub sync", icon: "gitBranch" },
-  { key: "email", label: "Email", icon: "mail" },
-  { key: "apps", label: "Apps", icon: "play" },
-  { key: "memory", label: "Memory", icon: "brain" },
-  { key: "settings", label: "Settings", icon: "sliders" },
+// Main rows sit at the top; the rest are compact tiles so the menu stays tidy.
+const NAV: { key: Tab; label: string; short: string; icon: IconName; group: "main" | "tools" }[] = [
+  { key: "team", label: "Team mode", short: "Team", icon: "users", group: "main" },
+  { key: "bots", label: "Bots", short: "Bots", icon: "bot", group: "main" },
+  { key: "approvals", label: "Approvals", short: "Approvals", icon: "shield", group: "main" },
+  { key: "activity", label: "Activity", short: "Activity", icon: "activity", group: "tools" },
+  { key: "github", label: "GitHub sync", short: "GitHub", icon: "gitBranch", group: "tools" },
+  { key: "email", label: "Email", short: "Email", icon: "mail", group: "tools" },
+  { key: "apps", label: "Apps", short: "Apps", icon: "play", group: "tools" },
+  { key: "memory", label: "Memory", short: "Memory", icon: "brain", group: "tools" },
+  { key: "settings", label: "Settings", short: "Settings", icon: "sliders", group: "tools" },
 ];
 
 /** Left sidebar: brand, nav, bot list, saved chats and the account foot. */
@@ -35,6 +36,12 @@ export function Sidebar(p: {
   onLogout: () => void;
 }) {
   const saved = p.saved;
+  const go = (t: Tab) => {
+    p.setTab(t);
+    p.setSideOpen(false);
+  };
+  const main = NAV.filter((n) => n.group === "main");
+  const tools = NAV.filter((n) => n.group === "tools");
   return (
     <>
       <aside className={`side ${p.sideOpen ? "open" : ""}`}>
@@ -50,17 +57,33 @@ export function Sidebar(p: {
             <Icon name="plus" size={16} /> new chat
             <kbd className="nav-kbd">/new</kbd>
           </button>
-          {NAV.map((n) => (
-            <button key={n.key} className={p.tab === n.key ? "on" : ""} onClick={() => { p.setTab(n.key); p.setSideOpen(false); }}>
+          {main.map((n) => (
+            <button key={n.key} className={p.tab === n.key ? "on" : ""} onClick={() => go(n.key)}>
               <span className="ic"><Icon name={n.icon} size={17} /></span>
               <span>{n.label}</span>
               {n.key === "approvals" && p.pendingCount > 0 && <span className="badge">{p.pendingCount}</span>}
             </button>
           ))}
         </div>
+        <div className="nav-tools-label">tools</div>
+        <div className="nav-tools" role="group" aria-label="Tools">
+          {tools.map((n) => (
+            <button
+              key={n.key}
+              className={p.tab === n.key ? "on" : ""}
+              onClick={() => go(n.key)}
+              title={n.label}
+              aria-label={n.label}
+              aria-pressed={p.tab === n.key}
+            >
+              <span className="ic"><Icon name={n.icon} size={15} /></span>
+              <span className="lbl">{n.short}</span>
+            </button>
+          ))}
+        </div>
         <div className="side-sec">
           <span>Your bots ({p.bots.length})</span>
-          <button onClick={() => { p.setTab("bots"); p.setSideOpen(false); }}>+ add</button>
+          <button onClick={() => go("bots")}>+ add</button>
         </div>
         <div className="botlist">
           {p.bots.length === 0 && <div className="dim side-empty">no bots yet. hit + add.</div>}
