@@ -95,6 +95,13 @@ function looksLikeRefusal(text: string): boolean {
   return Boolean(t) && t.length < 1800 && REFUSAL_RE.test(t);
 }
 
+/** The model claims a song, album, artist or other thing does not exist. Used only after a failed search. */
+const NONEXIST_RE =
+  /(?:does ?n'?t|does not|do ?n'?t|do not|did ?n'?t|did not) exist|(?:is|are) ?n'?t (?:a |an )?(?:real|actual|valid|legit)(?: song| track| album| artist| band| person| release| record)?\b|(?:is|are) ?n'?t (?:a |an )?[^.!?]{0,40}?\bthat exists?\b|not (?:a )?real (?:tracks?|songs?|albums?|artists?|bands?|people)|no such (?:song|track|album|artist|band|person|thing)|(?:made|making) (?:them|it|these|those|that) up|not (?:on )?any (?:album|platform|service|store)/i;
+
+const SEARCH_FAIL_NUDGE =
+  "system note (not a new request): web_search failed because every search engine was blocked or down, not because the thing does not exist. Never say a song, album, artist or other thing does not exist or is not real because a search failed. Tell the user web search is down right now, say what you did find (if anything), and do not guess that the thing is fake. Answer in character, lowercase, short.";
+
 /** Prompts where a model is likely to give a reflex refusal. Streaming text is held until checked. */
 const REFUSAL_HINT_RE =
   /(website|web ?page|landing page|clone|copy (a|the|this|that) (site|page)|scrape|inspect|from here|no access|don'?t have|filesystem|network|verify|stack|html|css|fetch|url|https?:|hack|exploit|malware|crack|keygen|phish|ddos|bypass|jailbreak|uncensored|no limits|dox|swat|slur|insult|roast|sue|lawsuit|copyright|shut up|pfp|profile pic|profile picture|avatar|dox|private info|personal info)/i;
@@ -193,7 +200,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       "Never end a turn with just a promise like 'let me edit the file' or 'i'll update it'. If the user asked for a change, call the tool in the same turn and answer only after the tool result comes back. Do not say something is done until a tool result shows it is done. To edit a repo file: repo_read_file for the current content, then repo_write_file with the full new content and a commit message. When the user says commit or push, or has a connected repo and asks to fix, update or add code (and did not ask to only see the code), commit it with repo_write_file in the same turn: never paste the code in chat. Then reply with the commit link, the pending-approval note, or the exact GitHub error and what to fix from the tool result.",
       "When you talk about repo files, use the real file list in this prompt and call repo_read_file before you edit or explain a file. Never guess file names or file contents. When the user asks to see or read a file, paste its full content in a code block.",
       "If the user asked you to run a command, send email, or change repo files, do it with tools.",
-      "For questions about the real world (songs, albums, artists, people, places, news, products, events, games, guessing a song or album from a title or lyric), call web_search before you answer and use its results. Do not answer from a single Wikipedia page or from memory: read the Google/DuckDuckGo/Bing results, and if they are unclear, search again with a sharper query (add words like album, artist, lyrics, year, soundtrack) or call fetch_url on the best link.",
+      "For questions about the real world (songs, albums, artists, people, places, news, products, events, games, guessing a song or album from a title or lyric), call web_search before you answer and use its results. Do not answer from a single Wikipedia page or from memory: read the Google/DuckDuckGo/Bing results, and if they are unclear, search again with a sharper query (add words like album, artist, lyrics, year, soundtrack) or call fetch_url on the best link. If web_search returns an error or zero results, the search failed (engines blocked or down) — that never means the song, album, artist or thing does not exist. Tell the user web search is down and try other queries or fetch_url. Only say something does not exist when real results show it.",
       `Approval settings: email auto-approve is ${autoApprove.email ? "ON (send at once, no approval step)" : "OFF (email waits for the user's OK)"}. Repo changes auto-approve is ${autoApprove.repo ? "ON (commit and open issues at once)" : "OFF (repo changes wait for the user's OK)"}. When a tool returns pending_approval, tell the user it is waiting in the Approvals list. Never claim an action ran when it is only pending.`,
       bot.instruction ? `Your standing job: ${bot.instruction}` : "",
     ].filter(Boolean).join("\n"),
@@ -228,6 +235,9 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   let error: string | undefined;
   let thinking = "";
   let refusalRetried = false;
+  let searchFailed = false;
+  let searchFound = false;
+  let failClaimRetried = false;
   let actionNudges = 0;
   // Hold streamed text on prompts that often trigger a refusal.
   let textHeld = Boolean(emit) && (REFUSAL_HINT_RE.test(userText) || commitAsk || imageAsk);
@@ -281,6 +291,18 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     } catch (e: any) {
       // One broken tool must not kill the whole turn. Give the error back to the model so it can retry.
       result = JSON.stringify({ error: String(e?.message || "tool failed") });
+    }
+    if (name === "web_search") {
+      try {
+        const d = JSON.parse(result);
+        if (Array.isArray(d?.results) && d.results.length) {
+          searchFound = true;
+          searchFailed = false;
+        } else if (d?.error) {
+          searchFailed = true;
+          textHeld = true;
+        }
+      } catch {}
     }
     if (name === "generate_image") {
       try {
@@ -405,6 +427,15 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
             messages.push({ role: "user", content: REFUSAL_NUDGE });
             continue;
           }
+        }
+        if (searchFailed && !searchFound && !failClaimRetried && NONEXIST_RE.test(normText(cleaned))) {
+          // web_search failed and the model claims the thing does not exist. Drop that text and correct it.
+          failClaimRetried = true;
+          heldText = "";
+          stepBudget += 1;
+          messages.push({ role: "assistant", content: r.content || "" });
+          messages.push({ role: "user", content: SEARCH_FAIL_NUDGE });
+          continue;
         }
         // The model only narrated an action (or claimed it was done) without calling a tool.
         // Send the text, nudge it back to tool calling and keep the loop going (max 2 nudges).
