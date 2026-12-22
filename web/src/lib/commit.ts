@@ -1,0 +1,164 @@
+// Commit helpers: detect commit asks and turn pasted code into a real repo_write_file commit.
+
+/** Fenced code blocks in a model reply. */
+export function codeBlocks(text: string): { lang: string; code: string; before: string }[] {
+  const out: { lang: string; code: string; before: string }[] = [];
+  const re = /```([\w+#.-]*)[^\n]*\n([\s\S]*?)```/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(text || "")))) {
+    out.push({ lang: (m[1] || "").toLowerCase(), code: m[2].replace(/\n+$/, ""), before: String(text).slice(Math.max(0, m.index - 220), m.index) });
+  }
+  return out;
+}
+
+const NON_FILE_LANG = /^(?:bash|sh|shell|zsh|console|diff|text|txt|powershell|cmd|output|terminal)$/;
+
+/** The biggest fenced block that looks like real file code (not shell output or a diff). */
+export function pickCodeBlock(reply: string): { lang: string; code: string; before: string } | null {
+  const all = codeBlocks(reply).filter((b) => b.code.includes("\n") && b.code.trim().length > 20);
+  return all.filter((b) => !NON_FILE_LANG.test(b.lang)).sort((a, b) => b.code.length - a.code.length)[0] || null;
+}
+
+const PATH_RE =
+  /(?:^|[^a-z0-9_./-])((?:[a-z0-9_.-]+\/)*[a-z0-9_.-]+\.(?:tsx?|jsx?|mjs|cjs|css|scss|html|json|md|py|rb|go|rs|java|kt|php|sh|ya?ml|toml|txt|sql|vue|svelte|xml|cpp|hpp|c|h))(?=$|[^a-z0-9_./-])/i;
+
+function lastPath(s: string): string {
+  const m = [...String(s || "").matchAll(new RegExp(PATH_RE.source, "gi"))];
+  return m.length ? m[m.length - 1][1] : "";
+}
+
+/** File path named near the code block, in the reply, in the user's message, or from the last file read. */
+export function commitPathFrom(reply: string, userText: string, lastRead?: string): string {
+  const blk = pickCodeBlock(reply);
+  const prose = String(reply || "").replace(/```[\s\S]*?```/g, " ");
+  return lastPath(blk?.before || "") || lastPath(prose) || lastPath(userText) || lastRead || "";
+}
+
+/** Repo from a github.com link in the message, else empty. */
+export function repoFromText(text: string): string {
+  const m = String(text || "").match(/github\.com\/([\w.-]+)\/([\w.-]+)/i);
+  return m ? `${m[1]}/${m[2].replace(/\.git$/i, "")}` : "";
+}
+
+/** Repo (owner/name) from earlier repo_* tool args in this turn, newest first. */
+export function repoFromSteps(steps: { args: string }[]): string {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    try {
+      const a = JSON.parse(steps[i].args);
+      if (a && typeof a.repo === "string" && a.repo.includes("/")) return a.repo;
+    } catch {}
+  }
+  return "";
+}
+
+const EDIT_VERB_RE = /\b(?:edit|change|update|fix|write|rewrite|create|add|delete|remove|rename|patch|replace|modify|make|put|save|apply)\b/i;
+const REPO_PLACE_RE = /\b(?:repo|repository|github|branch|main|master|origin)\b/i;
+const FILE_PATH_RE = /[\w./-]+\.(?:tsx?|jsx?|mjs|cjs|css|scss|html|json|md|markdown|py|rb|go|rs|txt|ya?ml|toml|sh|java|kt|php|vue|svelte|xml|cpp|hpp|c|h)\b/i;
+
+/** True when the user asks to commit, push or change files in a repo. Short asks like "commit it" count. */
+export function looksLikeCommitAsk(text: string): boolean {
+  const t = String(text || "").trim();
+  if (!t || t.length > 1200) return false;
+  const verbs = t.match(/\b(?:commit|push|committing|pushing)\b/gi) || [];
+  const edit = EDIT_VERB_RE.test(t);
+  // An edit ask that names a file or a repo is an order too, not only a question about old commits.
+  const editOrder = edit && (REPO_PLACE_RE.test(t) || FILE_PATH_RE.test(t));
+  const toRepo = /\b(?:write|save|put|apply|ship|upload|send|add|move|copy|commit|push)\b[\s\S]{0,60}\b(?:to|in|into|on)\b[\s\S]{0,30}\b(?:repo|repository|github|branch|main|master|origin)\b/i.test(t);
+  if (verbs.length) {
+    // "show the last commit", "what did you commit": a question about commits, not an order.
+    const about = /\b(?:show|list|see|view|read|what(?:'s| is| are| was| did| does)|which|who|when|how many|latest|last|recent|explain|history|log|diff|status|compare|find)\b/i.test(t);
+    const order = /\b(?:please|can you|could you|go ahead|retry|commit it|commit this|commit that|commit the|commit my|commit these|commit all|push it|push this|push to|push my|push the|make a commit)\b/i.test(t);
+    if (!about || order || editOrder || toRepo) return true;
+    return false;
+  }
+  return toRepo || editOrder;
+}
+
+/** Short reply built from a repo_write_file tool result (pending approval, committed, or failed). */
+export function writeResultReply(result: string): string {
+  const s = String(result || "");
+  try {
+    const d = JSON.parse(s);
+    if (d?.status === "pending_approval") return "the commit is waiting for your OK in the Approvals list — approve it and it goes through.";
+    if (d?.error) return `couldn't commit: ${String(d.error).slice(0, 500)}`;
+    if (d?.commit || d?.url) return `committed${d.path ? ` ${d.path}` : ""}${d.url ? `: ${d.url}` : d.commit ? ` (${d.commit})` : ""}`;
+  } catch {}
+  if (/pending_approval/.test(s)) return "the commit is waiting for your OK in the Approvals list — approve it and it goes through.";
+  const err = s.match(/"error"\s*:\s*"((?:[^"\\]|\\.)*)/);
+  if (err) return `couldn't commit: ${err[1].slice(0, 500).replace(/\\"/g, '"')}`;
+  const url = s.match(/"url"\s*:\s*"(https?:[^"]+)"/);
+  if (url) return `committed: ${url[1]}`;
+  return "";
+}
+
+/** System note for a model that pasted code instead of calling repo_write_file. */
+export function commitNudge(path: string): string {
+  return (
+    "system note (not a new request): you pasted the code in your reply, but the user asked you to commit it, and no commit was made. " +
+    "Do NOT paste the code. Call repo_write_file now in this same turn" +
+    (path ? ` with path "${path}"` : " with the right repo path") +
+    ", the full new file content (the code you just wrote in your last message) and a short commit message. " +
+    "Use the repo from the user's message or the active repo. If the tool returns pending_approval, say it is waiting in the Approvals list. " +
+    "If it returns an error, tell the user the exact error. Never say it is committed unless the tool result shows a commit."
+  );
+}
+
+/** When the user asked to commit but the reply is pasted code, commit that code for real. Returns the new reply. */
+export async function commitReply(o: {
+  reply: string;
+  userText: string;
+  steps: { tool: string; args: string; result: string }[];
+  lastRead?: string;
+  repo: string;
+  msLeft: number;
+  call: (name: string, args: string) => Promise<string>;
+  /** Earlier text to take code from when this reply has no code block (for example "commit it"). */
+  prev?: string;
+}): Promise<string> {
+  const lw = o.steps.filter((s) => s.tool === "repo_write_file").pop();
+  const wr = lw ? writeResultReply(lw.result) : "";
+  // A write already ran: show its real result (pending approval, commit link, or the exact error).
+  if (lw) return wr || o.reply;
+  const src = pickCodeBlock(o.reply) ? o.reply : String(o.prev || "");
+  const blks = codeBlocks(src)
+    .filter((b) => b.code.includes("\n") && b.code.trim().length > 20 && !NON_FILE_LANG.test(b.lang))
+    .sort((a, b) => b.code.length - a.code.length)
+    .slice(0, 6);
+  if (!blks.length) return o.reply;
+  if (o.msLeft < 1500) return "i ran out of time before the commit finished. ask me to commit again.";
+  const repo = repoFromText(o.userText) || repoFromSteps(o.steps) || o.repo;
+  if (!repo) return "which repo should i commit to? give me owner/name and the file path, then say commit.";
+  const prose = String(src || "").replace(/```[\s\S]*?```/g, " ");
+  let tree: string[] = [];
+  const resolve = async (p: string) => {
+    if (!p || p.includes("/") || o.msLeft < 4000) return p;
+    if (!tree.length) {
+      // A bare file name like "movement.js": find where it lives in the repo tree.
+      try {
+        const d = JSON.parse(await o.call("repo_tree", JSON.stringify({ repo })));
+        tree = (d.files || []).map((f: any) => String(typeof f === "string" ? f : f.path || "")).filter(Boolean);
+      } catch {}
+    }
+    const hit = tree.filter((f) => f === p || f.endsWith(`/${p}`));
+    return hit.length === 1 ? hit[0] : p;
+  };
+  const out: string[] = [];
+  const seen = new Set<string>();
+  let noPath = 0;
+  for (const blk of blks) {
+    const raw = lastPath(blk.before) || (blks.length === 1 ? lastPath(prose) || lastPath(o.userText) || o.lastRead || "" : "");
+    const p = await resolve(raw);
+    if (!p || seen.has(p)) {
+      noPath += 1;
+      continue;
+    }
+    seen.add(p);
+    const r = await o.call("repo_write_file", JSON.stringify({ repo, path: p, content: blk.code, message: `update ${p} via chromed` }));
+    const line = writeResultReply(r);
+    if (line) out.push(line);
+    // Pending approval or an error: stop and show that real result.
+    if (/"error"\s*:/.test(r) || /pending_approval/.test(r)) break;
+  }
+  if (out.length) return [...new Set(out)].join("\n");
+  return noPath ? "which file should i commit? give me the path like src/file.js and say commit." : o.reply;
+}
