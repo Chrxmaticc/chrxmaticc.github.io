@@ -1,7 +1,11 @@
 // Web search + page fetch, no API key needed.
-// Search: DuckDuckGo first (HTML endpoint, lite endpoint, instant-answer API).
-// DuckDuckGo often blocks server IPs with a 403 or a bot-challenge page, so when it
-// fails the search falls back to Bing (RSS, then HTML). Fetch: strips HTML to text.
+// Search: Google first (Programmable Search JSON API when GOOGLE_API_KEY + GOOGLE_CSE_ID are set,
+// then the plain google.com results page), then DuckDuckGo (HTML, lite) and Bing (RSS, HTML).
+// DuckDuckGo's instant-answer API is NOT used: it only returns Wikipedia abstracts, so the bot
+// answered "who is X" from Wikipedia instead of real web results.
+// Wikipedia hits are moved to the end of the list so real answers come first.
+// Hits that match no query word are dropped (some engines return junk on server IPs).
+// Fetch: strips HTML to text.
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
@@ -11,6 +15,8 @@ const PAGE_HEADERS = {
   accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
   "accept-language": "en-US,en;q=0.9",
 };
+
+const BLOCK_RE = /captcha|challenge|bots use|anomaly|enablejs|unusual traffic|verifying your browser/i;
 
 function decode(s: string) {
   return s
@@ -51,31 +57,118 @@ function htmlToText(html: string) {
   ).replace(/(\n\s*){2,}/g, "\n\n");
 }
 
-/** Turn redirect links (DuckDuckGo /l/?uddg=, Bing /ck/a?u=a1...) into the real URL. */
-function cleanUrl(url: string) {
+function hostOf(url: string): string {
   try {
-    const abs = url.startsWith("//") ? "https:" + url : url;
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/** Turn redirect links (DuckDuckGo /l/?uddg=, Bing /ck/a?u=a1..., Google /url?q=) into the real URL. */
+function cleanUrl(url: string) {
+  let out = url;
+  try {
+    let abs = url.startsWith("//") ? "https:" + url : url;
+    if (abs.startsWith("/url?q=")) abs = decodeURIComponent(abs.slice(7).split("&")[0]);
+    out = abs;
     const u = new URL(abs);
+    if (/(^|\.)google\.[a-z.]+$/i.test(u.hostname) && u.pathname === "/url") {
+      const q = u.searchParams.get("q");
+      if (q && /^https?:\/\//i.test(q)) out = q;
+    }
     if (/(^|\.)duckduckgo\.com$/i.test(u.hostname) && u.pathname.startsWith("/l/")) {
       const target = u.searchParams.get("uddg");
-      if (target) return target;
+      if (target) out = target;
     }
     if (/(^|\.)bing\.com$/i.test(u.hostname) && u.pathname.startsWith("/ck/a")) {
       const v = u.searchParams.get("u") || "";
       if (v.startsWith("a1")) {
         const b64 = v.slice(2).replace(/-/g, "+").replace(/_/g, "/");
         const dec = Buffer.from(b64 + "=".repeat((4 - (b64.length % 4)) % 4), "base64").toString("utf8");
-        if (/^https?:\/\//i.test(dec)) return dec;
+        if (/^https?:\/\//i.test(dec)) out = dec;
       }
     }
   } catch {}
-  return url;
+  return out;
 }
 
 interface SearchHit {
   title: string;
   url: string;
   snippet: string;
+}
+
+/** True for Wikipedia / wiki mirror links. They go to the end of the result list. */
+function isWiki(url: string) {
+  return /(^|\.)(wikipedia\.org|wikiwand\.com|fandom\.com)$/i.test(hostOf(url));
+}
+
+const STOP = new Set(
+  "a an the of in on at to for and or but is are was were be been it its this that these those with from by as about into what who whom whose when where why how which do does did can could should would will i you he she they we me my your his her their our not no yes so if then than too very just please hey hi song songs".split(" ")
+);
+
+/** Important words in the query, used to drop junk results that do not match the query at all. */
+function queryTerms(q: string): string[] {
+  return [...new Set(q.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !STOP.has(w)))];
+}
+
+/** How many query words a hit contains (title, snippet and url). */
+function relevance(hit: SearchHit, terms: string[]): number {
+  const hay = `${hit.title} ${hit.snippet} ${hit.url}`.toLowerCase();
+  return terms.filter((t) => hay.includes(t)).length;
+}
+
+/** Remove duplicate links, drop hits that match no query word, sort by relevance, and move Wikipedia to the end. */
+function rank(raw: SearchHit[], q: string, max = 20): SearchHit[] {
+  const terms = queryTerms(q);
+  const seen = new Set<string>();
+  const main: { hit: SearchHit; rel: number }[] = [];
+  const wiki: { hit: SearchHit; rel: number }[] = [];
+  for (const r of raw) {
+    if (!r.url || seen.has(r.url)) continue;
+    seen.add(r.url);
+    const rel = terms.length ? relevance(r, terms) : 1;
+    if (terms.length && rel === 0) continue;
+    if (isWiki(r.url)) {
+      if (wiki.length < 1) wiki.push({ hit: r, rel });
+    } else main.push({ hit: r, rel });
+  }
+  main.sort((a, b) => b.rel - a.rel);
+  return [...main, ...wiki].map((x) => x.hit).slice(0, max);
+}
+
+/** Google Programmable Search JSON API (needs GOOGLE_API_KEY and GOOGLE_CSE_ID). */
+function parseGoogleCse(json: any, max: number): SearchHit[] {
+  const out: SearchHit[] = [];
+  const items = Array.isArray(json?.items) ? json.items : [];
+  for (const it of items) {
+    const url = String(it?.link || "");
+    const title = decode(String(it?.title || ""));
+    if (title && /^https?:\/\//i.test(url)) {
+      out.push({ title: title.slice(0, 160), url, snippet: decode(String(it?.snippet || "")).slice(0, 300) });
+    }
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Google web results page (basic HTML). Returns [] when Google asks for JavaScript or a captcha. */
+function parseGoogleHtml(html: string, max: number): SearchHit[] {
+  const out: SearchHit[] = [];
+  const re = /<a[^>]+href="([^"]+)"[^>]*>[\s\S]{0,300}?<h3[^>]*>([\s\S]*?)<\/h3>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) && out.length < max) {
+    const url = cleanUrl(decode(m[1]));
+    const title = decode(m[2]);
+    if (!title || !/^https?:\/\//i.test(url)) continue;
+    if (/(^|\.)google\.[a-z.]+$/i.test(hostOf(url))) continue;
+    if (out.some((x) => x.url === url)) continue;
+    const after = html.slice(m.index + m[0].length, m.index + m[0].length + 1500);
+    const sn = after.match(/class="[^"]*(?:VwiC3b|IsZvec|st)[^"]*"[^>]*>([\s\S]*?)<\/(?:div|span)>/);
+    out.push({ title: title.slice(0, 160), url, snippet: sn ? decode(sn[1]).slice(0, 300) : "" });
+  }
+  return out;
 }
 
 /** DuckDuckGo HTML endpoint. */
@@ -114,31 +207,6 @@ function parseLite(html: string, max: number): SearchHit[] {
     }
   }
   return results;
-}
-
-/** DuckDuckGo Instant Answer JSON API (abstracts and related topics). */
-function parseDdgApi(json: any, max: number): SearchHit[] {
-  const out: SearchHit[] = [];
-  const add = (title: string, url: string, snippet: string) => {
-    if (out.length < max && title && /^https?:\/\//i.test(url) && !out.some((x) => x.url === url)) {
-      out.push({ title: title.slice(0, 160), url, snippet: snippet.slice(0, 300) });
-    }
-  };
-  if (json?.AbstractText) {
-    add(String(json.Heading || json.AbstractSource || "answer"), String(json.AbstractURL || ""), String(json.AbstractText));
-  }
-  for (const r of Array.isArray(json?.Results) ? json.Results : []) {
-    add(decode(String(r?.Text || "")), String(r?.FirstURL || ""), decode(String(r?.Text || "")));
-  }
-  const walk = (arr: any[]) => {
-    for (const t of arr) {
-      if (out.length >= max) return;
-      if (Array.isArray(t?.Topics)) walk(t.Topics);
-      else if (t?.FirstURL) add(decode(String(t.Text || "")), String(t.FirstURL), decode(String(t.Text || "")));
-    }
-  };
-  walk(Array.isArray(json?.RelatedTopics) ? json.RelatedTopics : []);
-  return out;
 }
 
 /** Bing RSS results (clean links, rarely blocked). */
@@ -184,18 +252,24 @@ export async function webSearch(query: string, max = 6) {
   if (!q) return { query: q, results: [] as SearchHit[], error: "empty query" };
   const fails: string[] = [];
   const enc = encodeURIComponent(q);
-  const tries: { name: string; url: string; parse: (body: string, n: number) => SearchHit[]; headers?: Record<string, string> }[] = [
+  const googleKey = process.env.GOOGLE_API_KEY || process.env.GOOGLE_SEARCH_API_KEY || "";
+  const googleCx = process.env.GOOGLE_CSE_ID || process.env.GOOGLE_SEARCH_ENGINE_ID || "";
+  const tries: { name: string; url: string; parse: (body: string, n: number) => SearchHit[]; headers?: Record<string, string> }[] = [];
+  if (googleKey && googleCx) {
+    tries.push({
+      name: "google",
+      url: `https://www.googleapis.com/customsearch/v1?key=${encodeURIComponent(googleKey)}&cx=${encodeURIComponent(googleCx)}&q=${enc}&num=${Math.min(10, Math.max(max, 6))}`,
+      parse: (b, n) => parseGoogleCse(JSON.parse(b), n),
+      headers: { "user-agent": UA, accept: "application/json" },
+    });
+  }
+  tries.push(
+    { name: "google web", url: `https://www.google.com/search?q=${enc}&num=10&hl=en&gbv=1`, parse: parseGoogleHtml },
     { name: "duckduckgo", url: `https://html.duckduckgo.com/html/?q=${enc}`, parse: parseHtml },
     { name: "duckduckgo lite", url: `https://lite.duckduckgo.com/lite/?q=${enc}`, parse: parseLite },
     { name: "bing", url: `https://www.bing.com/search?format=rss&q=${enc}&count=10`, parse: parseBingRss },
-    { name: "bing web", url: `https://www.bing.com/search?q=${enc}&count=10`, parse: parseBingHtml },
-    {
-      name: "duckduckgo instant answer",
-      url: `https://api.duckduckgo.com/?q=${enc}&format=json&no_html=1&skip_disambig=1`,
-      parse: (b, n) => parseDdgApi(JSON.parse(b), n),
-      headers: { "user-agent": UA, accept: "application/json" },
-    },
-  ];
+    { name: "bing web", url: `https://www.bing.com/search?q=${enc}&count=10`, parse: parseBingHtml }
+  );
   for (const t of tries) {
     try {
       const res = await fetch(t.url, { headers: t.headers || PAGE_HEADERS, signal: AbortSignal.timeout(9000) });
@@ -204,9 +278,14 @@ export async function webSearch(query: string, max = 6) {
         continue;
       }
       const body = await res.text();
-      const results = t.parse(body, max).slice(0, max);
+      let results: SearchHit[] = [];
+      try {
+        results = rank(t.parse(body, Math.max(max, 10)), q, max);
+      } catch {
+        results = [];
+      }
       if (results.length) return { query: q, results, source: t.name };
-      fails.push(`${t.name} ${/captcha|challenge|bots use|anomaly/i.test(body) ? "bot challenge" : "no results"}`);
+      fails.push(`${t.name} ${BLOCK_RE.test(body) ? "blocked" : "no results"}`);
     } catch (e: any) {
       fails.push(`${t.name} ${e?.name === "TimeoutError" ? "timeout" : e?.message || "failed"}`);
     }
