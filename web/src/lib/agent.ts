@@ -57,7 +57,7 @@ export interface BotDoc {
 export interface RunResult {
   bot: BotDoc;
   reply: string;
-  steps: { tool: string; args: string; result: string }[];
+  steps: { tool: string; args: string; result: string; ms?: number }[];
   images: string[];
   model: string;
   provider: string;
@@ -74,7 +74,7 @@ export type AgentEvent =
   | { type: "text"; delta: string }
   | { type: "reset" }
   | { type: "tool"; index: number; tool: string; args: string }
-  | { type: "result"; index: number; tool: string; result: string };
+  | { type: "result"; index: number; tool: string; result: string; ms?: number };
 
 /** Lowercase and straighten curly quotes so the checks see what the model wrote. */
 function normText(s: string): string {
@@ -193,6 +193,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       "To find the GitHub repo behind a website (examples: 'check out https://site.com and find its GitHub repo', 'what repo is behind this site', 'who made this site'): call find_site_repo with the URL first. It reads the full HTML, headers and meta tags (not just visible text), pulls GitHub links, authors, handles and domain clues, and checks GitHub users and repos including close username matches and repo homepage matches. Report the best repo with its github.com link and the evidence. NEVER guess a GitHub username from the site title or try one spelling and stop. If the result is weak, list the top candidates and say what is uncertain. If the found owner matches the user's connected GitHub account, call that out.",
       gh?.login ? `The user's connected GitHub account is ${gh.login}.` : "",
       "You can call several tools in one turn, and up to 8 calls in the same round run at the same time. If a job needs more than one step, keep calling tools across rounds until it is done — do not stop after the first tool just because it returned something. Plan quickly, fire independent calls together, then use the real results to decide the next calls.",
+      "web_search takes an optional count (1-10). fetch_url takes an optional max_chars (500-30000) and opens a result page for its full text: after a web_search, open the 1-2 most useful result links with fetch_url when the snippets do not fully answer the question. An identical read-only call in the same turn returns the same cached result, so change the query or URL instead of repeating it.",
       "If a tool returns an error, read it and fix the arguments or pick another tool instead of giving up. If a tool returns empty or weak data, try a better query or a second source. Only state what the real tool results show; never invent that an action worked.",
       "When you use a tool, never paste raw JSON to the user. Summarize in your own voice.",
       "Always write a short message to the user in the same turn as your tool calls: one casual sentence in your own voice about what you are about to do or what you just found. Never send a turn with only tool calls and no words.",
@@ -267,30 +268,58 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   }
 
   // Run one tool call. Reserve its step slot now so parallel calls keep stable indexes.
+  // Read-only tools: an identical call twice in one turn reuses the first result.
+  const toolMemo = new Map<string, string>();
+  const READ_ONLY_TOOLS = new Set([
+    "web_search",
+    "fetch_url",
+    "calculator",
+    "repo_tree",
+    "repo_read_file",
+    "repo_list_commits",
+    "repo_issues",
+    "list_email",
+    "find_site_repo",
+  ]);
   const runToolCall = async (name: string, rawArgs: string): Promise<string> => {
     const index = steps.length;
     const slot: RunResult["steps"][number] = { tool: name, args: rawArgs.slice(0, 400), result: "" };
     steps.push(slot);
     emit?.({ type: "tool", index, tool: name, args: rawArgs.slice(0, 2000) });
+    const started = Date.now();
+    const memoKey = name + "|" + String(rawArgs || "").trim();
     let result = "";
-    try {
-      // Cut-off tool calls (for example a huge file that hit the token limit) must not run with empty args.
-      const def = tools.find((t) => t.function.name === name);
-      let parsed: any = {};
-      try { parsed = rawArgs ? JSON.parse(rawArgs) : {}; } catch {}
-      const miss = def ? missingRequired(def.function.parameters, parsed) : "";
-      if (miss) result = JSON.stringify({ error: "missing required arguments: " + miss + ". send the full " + name + " call again." });
-      else result =
-        name === "clone_website"
-          ? await runCloneWebsite(rawArgs, ctx)
-          : name === "find_site_repo"
-            ? await runFindSiteRepo(rawArgs, ctx)
-            : name === "fetch_image"
-              ? await fetchImageTool(rawArgs, userText)
-              : await runTool(name, rawArgs, ctx);
-    } catch (e: any) {
-      // One broken tool must not kill the whole turn. Give the error back to the model so it can retry.
-      result = JSON.stringify({ error: String(e?.message || "tool failed") });
+    const memoHit = READ_ONLY_TOOLS.has(name) ? toolMemo.get(memoKey) : undefined;
+    if (memoHit !== undefined) {
+      // Same read-only call again in this turn: reuse the result instead of searching twice.
+      result = memoHit;
+      try {
+        const d = JSON.parse(memoHit);
+        if (d && typeof d === "object" && !Array.isArray(d)) {
+          result = JSON.stringify({ ...d, duplicate_call: true, note: "this exact call already ran in this turn; result reused. change the query or URL for a new answer." });
+        }
+      } catch {}
+    } else {
+      try {
+        // Cut-off tool calls (for example a huge file that hit the token limit) must not run with empty args.
+        const def = tools.find((t) => t.function.name === name);
+        let parsed: any = {};
+        try { parsed = rawArgs ? JSON.parse(rawArgs) : {}; } catch {}
+        const miss = def ? missingRequired(def.function.parameters, parsed) : "";
+        if (miss) result = JSON.stringify({ error: "missing required arguments: " + miss + ". send the full " + name + " call again." });
+        else result =
+          name === "clone_website"
+            ? await runCloneWebsite(rawArgs, ctx)
+            : name === "find_site_repo"
+              ? await runFindSiteRepo(rawArgs, ctx)
+              : name === "fetch_image"
+                ? await fetchImageTool(rawArgs, userText)
+                : await runTool(name, rawArgs, ctx);
+      } catch (e: any) {
+        // One broken tool must not kill the whole turn. Give the error back to the model so it can retry.
+        result = JSON.stringify({ error: String(e?.message || "tool failed") });
+      }
+      if (READ_ONLY_TOOLS.has(name)) toolMemo.set(memoKey, result);
     }
     if (name === "web_search") {
       try {
@@ -315,10 +344,15 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       try { const d = JSON.parse(result); for (const u of [d.url, ...(d.alt || [])]) if (u && !images.includes(u)) images.push(u); } catch {}
     }
     if (name === "repo_read_file") {
-      try { const d = JSON.parse(result); if (typeof d?.content === "string") readFiles.push({ path: String(d.path || ""), content: d.content }); } catch {}
+      try {
+        const d = JSON.parse(result);
+        const p = String(d.path || "");
+        if (typeof d?.content === "string" && !readFiles.some((f) => f.path === p && f.content === d.content)) readFiles.push({ path: p, content: d.content });
+      } catch {}
     }
+    slot.ms = Date.now() - started;
     slot.result = String(result ?? "").slice(0, 600);
-    emit?.({ type: "result", index, tool: name, result: slot.result });
+    emit?.({ type: "result", index, tool: name, result: slot.result, ms: slot.ms });
     return String(result ?? "");
   };
 
