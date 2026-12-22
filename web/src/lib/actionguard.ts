@@ -1,3 +1,5 @@
+import { animeImageHits } from "./imagesrc";
+
 // Catch replies that only promise an action ("let me edit the file", "i'll update it")
 // or claim it is done when no tool ran, so the agent loop can push the model back
 // into tool calling instead of ending the turn with words only.
@@ -464,12 +466,10 @@ export async function fetchPublicImage(text: string, extra = ""): Promise<{ url?
       );
       return [...new Set(ranked.filter(Boolean))].slice(0, 4);
     };
-    let hits = await imageSearch(tq);
+    let hits = await animeImageHits(target, text);
     let picked = await rank(hits);
-    if (!picked.length) {
-      hits = await bingImageSearch(tq);
-      picked = await rank(hits);
-    }
+    if (!picked.length) picked = await rank((hits = await imageSearch(tq)));
+    if (!picked.length) picked = await rank((hits = await bingImageSearch(tq)));
     if (picked.length) return { url: picked[0], alt: picked.slice(1), source: "image search", page: hits[0]?.page || "" };
   }
   try {
