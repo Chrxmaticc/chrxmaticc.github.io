@@ -965,34 +965,34 @@ export default function AppPage() {
                             options={[{ value: "", label: `bot default (${bot?.model || "auto"})`, blurb: "use the model saved on this bot" }, ...MODEL_LIST.map((mo) => ({ value: mo.key, label: mo.label, blurb: mo.blurb }))]}
                             onChange={setModelOverride}
                           />
-                          <div className="power-row" role="group" aria-label="Effort and repo commit approval">
-                            <span className="power-label"><Icon name="zap" size={11} /> effort</span>
-                            <div className="power-bar">
-                              {EFFORT_LIST.map((e) => (
-                                <button
-                                  key={e.key}
-                                  type="button"
-                                  className={`power-opt ${e.key === "ultracode" ? "ultra" : ""} ${effort === e.key ? "on" : ""}`}
-                                  title={`${e.label}: ${e.blurb}`}
-                                  aria-pressed={effort === e.key}
-                                  onClick={() => pickEffort(e.key)}
-                                >
-                                  {e.label}
-                                </button>
-                              ))}
-                            </div>
-                            <button
-                              type="button"
-                              className={`repo-state ${autoRepo ? "auto" : "asks"}`}
-                              onClick={() => setTab("settings")}
-                              title={autoRepo ? "repo auto-approve is ON: commits go through at once. click to change in settings." : "commits wait for your OK in Approvals. click to change in settings."}
-                              aria-label={autoRepo ? "repo auto-approve is on" : "commits wait for approval"}
-                            >
-                              <span className={`pol-dot ${autoRepo ? "auto" : ""}`} /> repo {autoRepo ? "auto" : "asks"}
-                            </button>
-                          </div>
                         </>
                       )}
+                      <div className="power-row" role="group" aria-label="Effort and repo commit approval">
+                        <span className="power-label"><Icon name="zap" size={11} /> effort</span>
+                        <div className="power-bar">
+                          {EFFORT_LIST.map((e) => (
+                            <button
+                              key={e.key}
+                              type="button"
+                              className={`power-opt ${e.key === "ultracode" ? "ultra" : ""} ${effort === e.key ? "on" : ""}`}
+                              title={`${e.label}: ${e.blurb}`}
+                              aria-pressed={effort === e.key}
+                              onClick={() => pickEffort(e.key)}
+                            >
+                              {e.label}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          className={`repo-state ${autoRepo ? "auto" : "asks"}`}
+                          onClick={() => setTab("settings")}
+                          title={autoRepo ? "repo auto-approve is ON: commits go through at once. click to change in settings." : "commits wait for your OK in Approvals. click to change in settings."}
+                          aria-label={autoRepo ? "repo auto-approve is on" : "commits wait for approval"}
+                        >
+                          <span className={`pol-dot ${autoRepo ? "auto" : ""}`} /> repo {autoRepo ? "auto" : "asks"}
+                        </button>
+                      </div>
                       {strategy !== "single" && (
                         <span className="dock-note">{enabledBots.length} bot{enabledBots.length === 1 ? "" : "s"} enabled</span>
                       )}
