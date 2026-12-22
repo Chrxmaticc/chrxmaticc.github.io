@@ -100,7 +100,7 @@ function runProc(bin: string, args: string[], cwd: string, timeoutMs: number) {
 const TOOLS: Tool[] = [
   {
     name: "web_search",
-    description: "Search the web with DuckDuckGo. Returns titles, urls, snippets.",
+    description: "Search the web for real results: Google first (when GOOGLE_API_KEY + GOOGLE_CSE_ID are set), then DuckDuckGo and Bing. Wikipedia links go to the end of the list. Returns titles, urls, snippets, and the source engine. Use this for facts about songs, albums, artists, people, news and events before you answer.",
     parameters: obj({ query: { type: "string", description: "search query" } }, ["query"]),
     async run(args) {
       return webSearch(String(args.query || ""), 6);
