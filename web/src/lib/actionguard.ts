@@ -293,14 +293,16 @@ function decodeEnt(s: string) {
 function imageTarget(text: string): string {
   const m =
     text.match(/\b(?:pfp|profile\s*(?:pic|picture|photo)|avatar|pic|picture|image|photo)\s+(?:of|for)\s+([^?!.,\n]{1,60})/i) ||
-    text.match(/\b(?:fetch|get|grab|find|pull|send|show|give)\s+(?:me\s+)?(?:the\s+|a\s+|an\s+|his\s+|her\s+|their\s+)?([^?!.,\n]{1,50}?)(?:'s|\u2019s)?\s+(?:pfp|profile\s*(?:pic|picture|photo)|avatar|pic|picture|image|photo)\b/i);
+    text.match(/\b(?:fetch|get|grab|find|pull|send|show|give)\s+(?:me\s+)?(?:the\s+|a\s+|an\s+|his\s+|her\s+|their\s+)?([^?!.,\n]{1,50}?)(?:'s|\u2019s)?\s+(?:pfp|profile\s*(?:pic|picture|photo)|avatar|pic|picture|image|photo)\b/i) ||
+    text.match(/\b([^?!.,\n]{1,60}?)\s+(?:pfp|avatar|profile\s*(?:pic|picture|photo))\b/i);
   let t = (m ? m[1] : "").trim();
   t = t
+    .replace(/^(?:please\s+|pls\s+)?(?:fetch|get|grab|find|pull|send|show|give)\s+(?:me\s+)?/i, "")
     .replace(/\b(?:aka|also known as|please|pls|rn|right now|from|asap|bro|dawg)\b.*$/i, "")
     .replace(/^(?:the|a|an|me|his|her|their)\s+/i, "")
     .replace(/['"()]/g, "")
     .trim();
-  if (/^(?:profile|pfp|avatar|pic|picture|image|photo|icon|userpic|headshot|profile\s+(?:pic|picture|photo)|pfp\s+(?:pic|picture|image|photo))$/i.test(t)) return "";
+  if (/^(?:a|an|the|me|profile|pfp|avatar|pic|picture|image|photo|icon|userpic|headshot|profile\s+(?:pic|picture|photo)|pfp\s+(?:pic|picture|image|photo))$/i.test(t)) return "";
   return t.slice(0, 60);
 }
 
@@ -383,6 +385,27 @@ async function imageSearch(query: string): Promise<{ image: string; thumb: strin
   }
 }
 
+/** Bing image search fallback (used when DuckDuckGo image search is blocked or empty). */
+async function bingImageSearch(query: string): Promise<{ image: string; thumb: string; w: number; h: number; page: string }[]> {
+  try {
+    const r = await getText(`https://www.bing.com/images/search?q=${encodeURIComponent(query)}&form=HDRSC3&first=1`, 9000);
+    if (!r || r.status >= 400) return [];
+    const html = r.text;
+    const murls = [...html.matchAll(new RegExp(`murl(?:&quot;:&quot;|":")([^"&]+)`, "g"))].map((m) => decodeEnt(m[1]));
+    const turls = [...html.matchAll(new RegExp(`turl(?:&quot;:&quot;|":")([^"&]+)`, "g"))].map((m) => decodeEnt(m[1]));
+    const out: { image: string; thumb: string; w: number; h: number; page: string }[] = [];
+    for (let i = 0; i < murls.length && out.length < 24; i++) {
+      const image = murls[i];
+      if (!image || !/^https?:\/\//i.test(image) || SKIP_IMG_RE.test(image)) continue;
+      const thumb = turls[i] && /^https?:\/\//i.test(turls[i]) ? turls[i] : "";
+      if (!out.some((x) => x.image === image)) out.push({ image, thumb, w: 1024, h: 1024, page: "" });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 /** True when the image URL loads as a real image in a browser. */
 async function verifyImage(u: string): Promise<boolean> {
   if (!/^https?:\/\//i.test(u) || SKIP_IMG_RE.test(u)) return false;
@@ -429,17 +452,24 @@ export async function fetchPublicImage(text: string, extra = ""): Promise<{ url?
   if (!target) return { error: "no image link, profile link or name to look up" };
   {
     const tq = /\b(?:image|images|pic|picture|photo|pfp|avatar|wallpaper|anime|manga)\b/i.test(target) ? target : `${target} pfp`;
-    const hits = await imageSearch(tq);
-    if (/\brandom\b/i.test(text + " " + target)) hits.sort(() => Math.random() - 0.5);
-    const ranked = await Promise.all(
-      hits.slice(0, 8).map(async (x) => {
-        const main = x.w >= 250 && x.h >= 250 ? x.image : "";
-        if (main && (await verifyImage(main))) return main;
-        if (x.thumb && (await verifyImage(x.thumb))) return x.thumb;
-        return "";
-      })
-    );
-    const picked = [...new Set(ranked.filter(Boolean))].slice(0, 4);
+    const rank = async (hits: { image: string; thumb: string; w: number; h: number; page: string }[]) => {
+      if (/\brandom\b/i.test(text + " " + target)) hits.sort(() => Math.random() - 0.5);
+      const ranked = await Promise.all(
+        hits.slice(0, 8).map(async (x) => {
+          const main = x.w >= 250 && x.h >= 250 ? x.image : "";
+          if (main && (await verifyImage(main))) return main;
+          if (x.thumb && (await verifyImage(x.thumb))) return x.thumb;
+          return "";
+        })
+      );
+      return [...new Set(ranked.filter(Boolean))].slice(0, 4);
+    };
+    let hits = await imageSearch(tq);
+    let picked = await rank(hits);
+    if (!picked.length) {
+      hits = await bingImageSearch(tq);
+      picked = await rank(hits);
+    }
     if (picked.length) return { url: picked[0], alt: picked.slice(1), source: "image search", page: hits[0]?.page || "" };
   }
   try {
