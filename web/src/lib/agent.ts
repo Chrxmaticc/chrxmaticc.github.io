@@ -144,7 +144,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   if (!bot) throw new Error("bot not found");
   const maxSteps = opts.maxSteps ?? 8;
   // Always-on tools (repo writes still wait for approval unless auto-approve is on).
-  const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file"])];
+  const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file", "send_email", "list_email"])];
   // User asked for a real commit/push: hold streamed text and commit pasted code instead of showing it.
   const commitAsk = allow.includes("repo_write_file") && looksLikeCommitAsk(userText);
   const imageAsk = looksLikeImageAsk(userText);
