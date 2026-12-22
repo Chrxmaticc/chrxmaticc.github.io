@@ -425,13 +425,22 @@ kbd { background: var(--surface); color: var(--muted); }
   animation: ultra-flame-rise 1.4s ease-in-out infinite alternate;
 }
 .app .power-opt.ultra.on::after {
-  left: 2px;
-  right: 2px;
-  top: -19px;
-  bottom: -3px;
-  filter: blur(4px);
-  opacity: 0.8;
-  animation: ultra-flame-lick 0.9s ease-in-out infinite alternate;
+  left: 0;
+  right: 0;
+  top: -27px;
+  bottom: auto;
+  height: 40px;
+  border-radius: 999px 999px 50% 50% / 100% 100% 40% 40%;
+  background:
+    radial-gradient(14% 100% at 14% 100%, rgba(190, 235, 255, 0.95) 0%, rgba(190, 235, 255, 0) 72%),
+    radial-gradient(11% 130% at 30% 100%, rgba(99, 190, 255, 0.95) 0%, rgba(99, 190, 255, 0) 70%),
+    radial-gradient(13% 110% at 46% 100%, rgba(170, 228, 255, 0.95) 0%, rgba(170, 228, 255, 0) 72%),
+    radial-gradient(10% 140% at 62% 100%, rgba(56, 152, 255, 0.95) 0%, rgba(56, 152, 255, 0) 70%),
+    radial-gradient(13% 105% at 78% 100%, rgba(190, 235, 255, 0.95) 0%, rgba(190, 235, 255, 0) 72%),
+    radial-gradient(10% 125% at 90% 100%, rgba(99, 190, 255, 0.95) 0%, rgba(99, 190, 255, 0) 70%);
+  filter: blur(2.5px);
+  opacity: 0.9;
+  animation: ultra-flame-lick 0.8s ease-in-out infinite alternate;
 }
 @keyframes ultra-flame-rise {
   0% { transform: translateY(1px) scale(1, 0.96) skewX(-3deg); opacity: 0.8; }
@@ -439,9 +448,10 @@ kbd { background: var(--surface); color: var(--muted); }
   100% { transform: translateY(-1px) scale(0.98, 1.03) skewX(-1deg); opacity: 0.88; }
 }
 @keyframes ultra-flame-lick {
-  0% { transform: translateY(0) scale(0.96, 0.96) skewX(4deg); opacity: 0.5; }
-  50% { transform: translateY(-3px) scale(1.03, 1.12) skewX(-4deg); opacity: 0.9; }
-  100% { transform: translateY(-1px) scale(0.99, 1.02) skewX(3deg); opacity: 0.65; }
+  0% { transform: translateY(1px) scale(0.96, 0.9) skewX(4deg); opacity: 0.6; }
+  35% { transform: translateY(-2px) scale(1.01, 1.08) skewX(4deg); opacity: 0.95; }
+  65% { transform: translateY(-1px) scale(0.98, 0.98) skewX(2deg); opacity: 0.75; }
+  100% { transform: translateY(-3px) scale(1.03, 1.14) skewX(-4deg); opacity: 1; }
 }
 @keyframes ultra-glow {
   0%, 100% { box-shadow: 0 0 10px rgba(47, 143, 255, 0.5), 0 0 22px rgba(120, 200, 255, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.45); }
