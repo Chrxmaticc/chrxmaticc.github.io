@@ -74,18 +74,24 @@ export function looksLikeCommitAsk(text: string): boolean {
   return toRepo || editOrder;
 }
 
+/** One clear commit-failed line; the error text from the GitHub helper already says "commit failed". */
+function errorLine(msg: string): string {
+  const t = String(msg || "unknown error").trim().slice(0, 1200);
+  return /^(?:commit failed|commit couldn|github \d+:)/i.test(t) && /^commit failed/i.test(t) ? t : `commit failed — ${t}`;
+}
+
 /** Short reply built from a repo_write_file tool result (pending approval, committed, or failed). */
 export function writeResultReply(result: string): string {
   const s = String(result || "");
   try {
     const d = JSON.parse(s);
-    if (d?.status === "pending_approval") return "the commit is waiting for your OK in the Approvals list — approve it and it goes through.";
-    if (d?.error) return `couldn't commit: ${String(d.error).slice(0, 500)}`;
+    if (d?.status === "pending_approval") return "the commit is waiting for your OK in the Approvals list — approve it and it goes through. (turn on repo auto-approve in Settings to skip this step.)";
+    if (d?.error) return errorLine(String(d.error));
     if (d?.commit || d?.url) return `committed${d.path ? ` ${d.path}` : ""}${d.url ? `: ${d.url}` : d.commit ? ` (${d.commit})` : ""}`;
   } catch {}
-  if (/pending_approval/.test(s)) return "the commit is waiting for your OK in the Approvals list — approve it and it goes through.";
+  if (/pending_approval/.test(s)) return "the commit is waiting for your OK in the Approvals list — approve it and it goes through. (turn on repo auto-approve in Settings to skip this step.)";
   const err = s.match(/"error"\s*:\s*"((?:[^"\\]|\\.)*)/);
-  if (err) return `couldn't commit: ${err[1].slice(0, 500).replace(/\\"/g, '"')}`;
+  if (err) return errorLine(err[1].replace(/\\"/g, '"'));
   const url = s.match(/"url"\s*:\s*"(https?:[^"]+)"/);
   if (url) return `committed: ${url[1]}`;
   return "";
@@ -99,7 +105,7 @@ export function commitNudge(path: string): string {
     (path ? ` with path "${path}"` : " with the right repo path") +
     ", the full new file content (the code you just wrote in your last message) and a short commit message. " +
     "Use the repo from the user's message or the active repo. If the tool returns pending_approval, say it is waiting in the Approvals list. " +
-    "If it returns an error, tell the user the exact error. Never say it is committed unless the tool result shows a commit."
+    "If it returns an error, copy the exact GitHub error and the fix from the tool result. Never say it is committed unless the tool result shows a commit."
   );
 }
 
