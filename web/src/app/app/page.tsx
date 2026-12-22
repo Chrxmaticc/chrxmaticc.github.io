@@ -31,7 +31,11 @@ import {
   StatusStrip,
 } from "./admin-panels";
 import { AppsPanel, SettingsPanel2 } from "./settings-extra";
-import { SavedChats, lastAskFrom, useSavedChats } from "./saved-chats";
+import { lastAskFrom, useSavedChats } from "./saved-chats";
+import { HelpModal } from "./help-modal";
+import { LockScreen } from "./lock-screen";
+import { Palette } from "./palette";
+import { Sidebar } from "./sidebar";
 
 export default function AppPage() {
   const [status, setStatus] = useState<any>(null);
@@ -721,73 +725,43 @@ export default function AppPage() {
   // ── render gates ──────────────────────────────────────
   if (!status) {
     return (
-      <div className="lock">
-        <div className="box">
-          <ChromedMark size={64} />
-          <h1>chromed</h1>
-          <p>loading…</p>
-        </div>
-      </div>
+      <LockScreen
+        loading
+        authMode={authMode}
+        name={name}
+        setName={setName}
+        accessKey={accessKey}
+        setAccessKey={setAccessKey}
+        email={email}
+        setEmail={setEmail}
+        password={password}
+        setPassword={setPassword}
+        loginErr={loginErr}
+        onSubmit={login}
+        onSwitch={() => {}}
+      />
     );
   }
 
   if (status.locked) {
-    const signup = authMode === "signup";
     return (
-      <div className="lock">
-        <form className="box" onSubmit={login}>
-          <ChromedMark size={64} />
-          <h1>chromed <span className="tag-beta">BETA</span></h1>
-          <p>{signup ? "make an account with your beta key." : "log in to your account."}</p>
-          {signup && (
-            <div className="field">
-              <input className="inp" value={name} onChange={(e) => setName(e.target.value)} placeholder="name (optional)" autoComplete="name" />
-            </div>
-          )}
-          {signup && (
-            <>
-              <div className="field">
-                <input
-                  className="inp mono"
-                  value={accessKey}
-                  onChange={(e) => setAccessKey(e.target.value.toUpperCase())}
-                  placeholder="beta access key (CHRM-XXXX-XXXX-XXXX)"
-                  autoComplete="off"
-                  required
-                />
-              </div>
-              <p style={{ fontSize: 12, color: "var(--dim)", marginBottom: 10 }}>Chromed beta is invite only. Your key starts with CHRM-.</p>
-            </>
-          )}
-          <div className="field">
-            <input className="inp" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email" autoComplete="email" autoFocus required />
-          </div>
-          <div className="field">
-            <input
-              className="inp"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={signup ? "password (8+ characters)" : "password"}
-              autoComplete={signup ? "new-password" : "current-password"}
-              required
-            />
-          </div>
-          {loginErr && <p className="err" style={{ marginBottom: 10 }}>{loginErr}</p>}
-          <button className="btn pri" style={{ width: "100%", justifyContent: "center" }} type="submit">
-            {signup ? "create account" : "log in"}
-          </button>
-          <button
-            type="button"
-            className="lock-back"
-            style={{ background: "none", border: 0, display: "block", width: "100%", textAlign: "center", marginTop: 12 }}
-            onClick={() => { setAuthMode(signup ? "login" : "signup"); setLoginErr(""); }}
-          >
-            {signup ? "already have an account? log in" : "new here? make an account"}
-          </button>
-          <Link href="/" className="lock-back">back to home</Link>
-        </form>
-      </div>
+      <LockScreen
+        authMode={authMode}
+        name={name}
+        setName={setName}
+        accessKey={accessKey}
+        setAccessKey={setAccessKey}
+        email={email}
+        setEmail={setEmail}
+        password={password}
+        setPassword={setPassword}
+        loginErr={loginErr}
+        onSubmit={login}
+        onSwitch={() => {
+          setAuthMode(authMode === "signup" ? "login" : "signup");
+          setLoginErr("");
+        }}
+      />
     );
   }
 
@@ -810,71 +784,25 @@ export default function AppPage() {
 
   return (
     <div className="app" data-theme={look.theme || "white"} data-layout={look.layout || "open"}>
-      <aside className={`side ${sideOpen ? "open" : ""}`}>
-        <Link href="/" className="brand" title="chromed home">
-          <ChromedMark size={34} />
-          <div>
-            <b>chromed</b>
-            <small>ai · beta · unlimited</small>
-          </div>
-        </Link>
-        <div className="nav">
-          <button className="nav-new" onClick={newChat}>
-            <Icon name="plus" size={16} /> new chat
-            <kbd className="nav-kbd">/new</kbd>
-          </button>
-          {nav.map((n) => (
-            <button key={n.key} className={tab === n.key ? "on" : ""} onClick={() => { setTab(n.key); setSideOpen(false); }}>
-              <span className="ic"><Icon name={n.icon} size={17} /></span>
-              <span>{n.label}</span>
-              {n.key === "approvals" && pendingCount > 0 && <span className="badge">{pendingCount}</span>}
-            </button>
-          ))}
-        </div>
-        <div className="side-sec">
-          <span>Your bots ({bots.length})</span>
-          <button onClick={() => { setTab("bots"); setSideOpen(false); }}>+ add</button>
-        </div>
-        <div className="botlist">
-          {bots.length === 0 && <div className="dim side-empty">no bots yet. hit + add.</div>}
-          {bots.map((b) => (
-            <button key={b.id} className={`botitem ${bot?.id === b.id && tab === "chat" ? "on" : ""}`} onClick={() => pickBot(b.id)}>
-              <BotSigil name={b.name} size={28} />
-              <span style={{ minWidth: 0, flex: 1 }}>
-                <span className="nm">{b.name}</span>
-                <span className="sub">{b.model} · {b.mode}</span>
-              </span>
-              <span className={`dot ${b.enabled === false ? "off" : ""}`} title={b.enabled === false ? "off" : "on"} />
-            </button>
-          ))}
-        </div>
-        <SavedChats
-          chats={saved.chats}
-          activeId={saved.chatId}
-          onOpen={(id) => {
-            const c = saved.chats.find((x) => x.id === id);
-            if (c?.botId && c.botId !== activeBot && bots.some((b) => b.id === c.botId)) {
-              setActiveBot(c.botId);
-              api("/api/bots", { method: "PATCH", body: JSON.stringify({ activeBot: c.botId }) }).catch(() => {});
-            }
-            saved.open(id);
-            setTab("chat");
-            setSideOpen(false);
-          }}
-          onDelete={saved.removeChat}
-        />
-        <div className="side-foot">
-          <span
-            title={status.user?.email || ""}
-            style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 120, color: "var(--muted)" }}
-          >
-            {status.user?.name || status.user?.email || "account"}
-          </span>
-          <a href="https://github.com/Chrxmaticc" target="_blank" rel="noreferrer">github</a>
-          <button onClick={logout} title="Log out" aria-label="Log out"><Icon name="lock" size={14} /></button>
-        </div>
-      </aside>
-      {sideOpen && <div className="scrim" onClick={() => setSideOpen(false)} />}
+      <Sidebar
+        bot={bot}
+        bots={bots}
+        activeBot={activeBot}
+        tab={tab}
+        setTab={setTab}
+        sideOpen={sideOpen}
+        setSideOpen={setSideOpen}
+        pendingCount={pendingCount}
+        onNewChat={newChat}
+        onPickBot={pickBot}
+        onSetActiveBot={(id) => {
+          setActiveBot(id);
+          api("/api/bots", { method: "PATCH", body: JSON.stringify({ activeBot: id }) }).catch(() => {});
+        }}
+        saved={saved}
+        status={status}
+        onLogout={logout}
+      />
 
       <div className="main">
         <header className="top">
@@ -960,55 +888,19 @@ export default function AppPage() {
                 onDrop={onDrop}
               >
                 {paletteOpen && (
-                  <div className="palette" role="listbox">
-                    <div className="palette-hd">
-                      <span>{slashMatches.length ? "commands" : "bots"}</span>
-                      <span><kbd>tab</kbd> pick · <kbd>esc</kbd> close</span>
-                    </div>
-                    {slashMatches.length > 0 &&
-                      slashMatches.map((s, i) => (
-                        <button
-                          type="button"
-                          key={s.cmd}
-                          role="option"
-                          aria-selected={i === 0}
-                          className={`palette-item ${i === 0 ? "on" : ""}`}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            if (s.cmd === "/new" || s.cmd === "/clear" || s.cmd === "/help") runSlash(s.cmd, true);
-                            else {
-                              setInput(s.cmd + " ");
-                              setDismissPalette(false);
-                              taRef.current?.focus();
-                            }
-                          }}
-                        >
-                          <span className="pi-icon"><Icon name={s.icon} size={16} /></span>
-                          <span className="pi-main">
-                            <b>{s.usage}</b>
-                            <small>{s.hint}</small>
-                          </span>
-                        </button>
-                      ))}
-                    {slashMatches.length === 0 &&
-                      mentionMatches.map((b, i) => (
-                        <button
-                          type="button"
-                          key={b.id}
-                          role="option"
-                          aria-selected={i === 0}
-                          className={`palette-item ${i === 0 ? "on" : ""}`}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => pickMention(b.name)}
-                        >
-                          <span className="pi-icon"><BotSigil name={b.name} size={26} /></span>
-                          <span className="pi-main">
-                            <b>{b.name}</b>
-                            <small>{b.model} · {b.mode}{b.enabled === false ? " · off" : ""}</small>
-                          </span>
-                        </button>
-                      ))}
-                  </div>
+                  <Palette
+                    slash={slashMatches}
+                    bots={mentionMatches}
+                    onCommand={(cmd) => {
+                      if (cmd === "/new" || cmd === "/clear" || cmd === "/help") runSlash(cmd, true);
+                      else {
+                        setInput(cmd + " ");
+                        setDismissPalette(false);
+                        taRef.current?.focus();
+                      }
+                    }}
+                    onPickBot={pickMention}
+                  />
                 )}
 
                 <div className={`composer ${busy ? "is-busy" : ""} ${dragOver ? "is-drag" : ""}`}>
@@ -1045,26 +937,6 @@ export default function AppPage() {
                     aria-label="Message chromed"
                     spellCheck={false}
                   />
-                  {strategy === "single" && (
-                    <div className="power-row" role="group" aria-label="Effort level">
-                      <span className="power-label"><Icon name="zap" size={11} /> effort</span>
-                      <div className="power-bar">
-                        {EFFORT_LIST.map((e) => (
-                          <button
-                            key={e.key}
-                            type="button"
-                            className={`power-opt ${e.key === "ultracode" ? "ultra" : ""} ${effort === e.key ? "on" : ""}`}
-                            title={e.blurb}
-                            aria-pressed={effort === e.key}
-                            onClick={() => pickEffort(e.key)}
-                          >
-                            {e.label}
-                          </button>
-                        ))}
-                      </div>
-                      <span className="power-note">{EFFORT_LIST.find((e) => e.key === effort)?.blurb}</span>
-                    </div>
-                  )}
                   <div className="composer-foot">
                     <div className="dock">
                       <Pick
@@ -1093,6 +965,32 @@ export default function AppPage() {
                             options={[{ value: "", label: `bot default (${bot?.model || "auto"})`, blurb: "use the model saved on this bot" }, ...MODEL_LIST.map((mo) => ({ value: mo.key, label: mo.label, blurb: mo.blurb }))]}
                             onChange={setModelOverride}
                           />
+                          <div className="power-row" role="group" aria-label="Effort and repo commit approval">
+                            <span className="power-label"><Icon name="zap" size={11} /> effort</span>
+                            <div className="power-bar">
+                              {EFFORT_LIST.map((e) => (
+                                <button
+                                  key={e.key}
+                                  type="button"
+                                  className={`power-opt ${e.key === "ultracode" ? "ultra" : ""} ${effort === e.key ? "on" : ""}`}
+                                  title={`${e.label}: ${e.blurb}`}
+                                  aria-pressed={effort === e.key}
+                                  onClick={() => pickEffort(e.key)}
+                                >
+                                  {e.label}
+                                </button>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              className={`repo-state ${autoRepo ? "auto" : "asks"}`}
+                              onClick={() => setTab("settings")}
+                              title={autoRepo ? "repo auto-approve is ON: commits go through at once. click to change in settings." : "commits wait for your OK in Approvals. click to change in settings."}
+                              aria-label={autoRepo ? "repo auto-approve is on" : "commits wait for approval"}
+                            >
+                              <span className={`pol-dot ${autoRepo ? "auto" : ""}`} /> repo {autoRepo ? "auto" : "asks"}
+                            </button>
+                          </div>
                         </>
                       )}
                       {strategy !== "single" && (
@@ -1164,64 +1062,29 @@ export default function AppPage() {
       </div>
 
       {showHelp && (
-        <div className="modal-scrim" onClick={() => setShowHelp(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Commands and shortcuts">
-            <div className="modal-hd">
-              <h3><Icon name="command" size={17} /> commands and shortcuts</h3>
-              <button type="button" className="icon-btn" onClick={() => setShowHelp(false)} aria-label="Close"><Icon name="x" size={16} /></button>
-            </div>
-            <div className="modal-cols">
-              <div>
-                <div className="modal-sec">slash commands</div>
-                <div className="modal-list">
-                  {SLASH.map((s) => (
-                    <button
-                      type="button"
-                      key={s.cmd}
-                      className="modal-row"
-                      onClick={() => {
-                        setShowHelp(false);
-                        if (s.cmd === "/new") {
-                          newChat();
-                          return;
-                        }
-                        if (s.cmd === "/clear") {
-                          clearMessages();
-                          return;
-                        }
-                        if (s.cmd === "/help") return;
-                        setInput(s.cmd + " ");
-                        setDismissPalette(false);
-                        setTab("chat");
-                        setTimeout(() => taRef.current?.focus(), 30);
-                      }}
-                    >
-                      <span className="mr-cmd">{s.usage}</span>
-                      <span className="mr-hint">{s.hint}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="modal-sec">keyboard</div>
-                <div className="modal-list">
-                  <div className="modal-row static"><span className="mr-cmd"><kbd>enter</kbd></span><span className="mr-hint">send the prompt</span></div>
-                  <div className="modal-row static"><span className="mr-cmd"><kbd>shift</kbd>+<kbd>enter</kbd></span><span className="mr-hint">new line</span></div>
-                  <div className="modal-row static"><span className="mr-cmd"><kbd>ctrl</kbd>+<kbd>k</kbd></span><span className="mr-hint">focus the chatbox</span></div>
-                  <div className="modal-row static"><span className="mr-cmd"><kbd>/</kbd></span><span className="mr-hint">start a command from the chat</span></div>
-                  <div className="modal-row static"><span className="mr-cmd"><kbd>@</kbd></span><span className="mr-hint">mention and switch bots</span></div>
-                  <div className="modal-row static"><span className="mr-cmd"><kbd>tab</kbd></span><span className="mr-hint">take the first palette pick</span></div>
-                  <div className="modal-row static"><span className="mr-cmd"><kbd>esc</kbd></span><span className="mr-hint">close a menu, or stop generating</span></div>
-                </div>
-                <div className="modal-sec" style={{ marginTop: 18 }}>chatbox</div>
-                <p className="modal-p">Drop text or code files on the box to attach them as context (4 files, 200 KB each). Use the dock to switch bot, mode, and model without typing. The effort bar picks how hard it works: Low, Medium, High, or Ultracode (slower, but goes deeper).</p>
-              </div>
-            </div>
-          </div>
-        </div>
+        <HelpModal
+          onClose={() => setShowHelp(false)}
+          onCommand={(cmd) => {
+            setShowHelp(false);
+            if (cmd === "/new") {
+              newChat();
+              return;
+            }
+            if (cmd === "/clear") {
+              clearMessages();
+              return;
+            }
+            if (cmd === "/help") return;
+            setInput(cmd + " ");
+            setDismissPalette(false);
+            setTab("chat");
+            setTimeout(() => taRef.current?.focus(), 30);
+          }}
+        />
       )}
 
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
 }
+
