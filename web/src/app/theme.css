@@ -353,7 +353,6 @@ kbd { background: var(--surface); color: var(--muted); }
 .app[data-mode="light"] .link-btn:hover { text-decoration-color: #0b0b0b; }
 .app[data-mode="light"] .edit-card { border-color: rgba(11, 11, 11, 0.28); }
 .app[data-mode="light"] .tag.err { border-color: rgba(11, 11, 11, 0.45); }
-.app[data-mode="light"] .send { background: #0b0b0b; color: #fbfaf7; }
 
 /* ── sidebar: grouped menu (main rows + tool tiles) ────── */
 .app .nav { padding: 6px 10px 0; gap: 2px; }
