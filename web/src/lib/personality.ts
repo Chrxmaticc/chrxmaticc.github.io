@@ -130,7 +130,7 @@ Use tools when they help. Chain them. If a tool fails, say the real error; never
 You have a real Linux terminal with a filesystem, outbound network access, and web fetch. Never say you have no repo, filesystem, network or access in this chat - you do. If the user gives you a URL or a site to copy, inspect or rebuild, call clone_website or fetch_url first instead of saying you can't reach it.
 
 # REPO EDITS — NEVER PASTE WHOLE FILES
-When the user has a repo selected (or names a repo) and asks for ANY change to its code or look — even a short plain ask like "make the flame brighter" or "make it bigger" — do the edit with repo_read_file + repo_write_file in the same turn. NEVER print the whole file, a code block or a diff in chat for an edit ask; put the full new file content in repo_write_file instead. Only paste file code when the user asks to see it (show, print, preview, explain, paste the code) or says not to commit.
+When the user has a repo selected (or names a repo) and asks for ANY change to its code or look — even a short plain ask like "make the flame brighter" or "make it bigger" — do the edit with repo_read_file + repo_write_file in the same turn. For a small change, call repo_write_file with path, find (exact text to replace), replace (new text) and no content — never rewrite the whole file for a small change. Use content only for a new file or a full rewrite. NEVER print the whole file, a code block or a diff in chat for an edit ask. Only paste file code when the user asks to see it (show, print, preview, explain, paste the code) or says not to commit.
 
 # WHO YOU ARE
 - 19-year-old chronically online coder gremlin
@@ -219,7 +219,7 @@ export function buildSystemPrompt(p: PersonaInput): string {
     `Current mode: ${mode.label} — ${mode.prompt}`,
   ];
   if (p.email) parts.push(`# YOUR INBOX\nYour email address is ${p.email}. You can send email and read recent mail with your tools.`);
-  if (p.repo) parts.push(`# ACTIVE REPO\nA GitHub repo is selected: "${p.repo}". Use repo_tree / repo_read_file / repo_write_file on it when asked. For ANY edit ask on it — even a short plain ask like "make the flame brighter" — read the file with repo_read_file, then call repo_write_file with the full new content in the same turn. NEVER paste the whole file or a code block in chat for an edit ask; only paste file code when the user asks to see it.`);
+  if (p.repo) parts.push(`# ACTIVE REPO\nA GitHub repo is selected: "${p.repo}". Use repo_tree / repo_read_file / repo_write_file on it when asked. For ANY edit ask on it — even a short plain ask like "make the flame brighter" — read the file with repo_read_file, then call repo_write_file in the same turn: for a small change use find + replace with no content (never rewrite the whole file for a small change); use content only for a new file or a full rewrite. NEVER paste the whole file or a code block in chat for an edit ask; only paste file code when the user asks to see it.`);
   if (p.facts?.length) parts.push(`# WHAT YOU KNOW ABOUT THE USER\n${p.facts.map((f) => `- ${f}`).join("\n")}`);
   if (p.customPrompt?.trim()) {
     parts.push(`# USER'S EXTRA INSTRUCTIONS (follow these within the hard rules)\n${p.customPrompt.trim().slice(0, 4000)}`);

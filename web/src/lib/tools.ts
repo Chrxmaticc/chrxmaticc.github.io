@@ -39,6 +39,14 @@ interface Tool {
 
 const obj = (properties: Record<string, any>, required: string[] = []) => ({ type: "object", properties, required });
 
+/** Apply one exact find/replace edit to file text. hits is how many times find appears. */
+export function applyFindReplace(src: string, find: string, replace: string, all = false): { hits: number; content: string } {
+  const hits = String(src).split(find).length - 1;
+  if (hits === 0) return { hits, content: src };
+  const content = all ? src.split(find).join(replace) : src.replace(find, () => replace);
+  return { hits, content };
+}
+
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
@@ -292,24 +300,50 @@ const TOOLS: Tool[] = [
   },
   {
     name: "repo_write_file",
-    description: "Create or overwrite a file in a GitHub repo and commit it. Only use when the user asked to change the repo. Waits for approval unless auto-approve for repo changes is on.",
+    description:
+      "Edit, create or overwrite a file in a GitHub repo and commit it. Only use when the user asked to change the repo. To change an existing file: call repo_read_file first, then call this with path, find (the exact text to replace), replace (the new text) and NO content. The small edit is applied for you — never rewrite the whole file for a small change. Use content only for a new file or a full rewrite. Waits for approval unless auto-approve for repo changes is on.",
     parameters: obj({
       path: { type: "string" },
-      content: { type: "string", description: "full file content" },
+      content: { type: "string", description: "full file content — only for a new file or a full rewrite; do not send with find/replace" },
+      find: { type: "string", description: "exact text from the current file to replace (copy it from repo_read_file; send with replace and no content)" },
+      replace: { type: "string", description: "new text that takes the place of find" },
+      all: { type: "boolean", description: "replace every match of find (default false: find must match exactly once)" },
       message: { type: "string", description: "commit message" },
       repo: { type: "string" },
       branch: { type: "string" },
-    }, ["path", "content"]),
+    }, ["path"]),
     async run(args, ctx) {
       const token = await ghApi.getToken(ctx.userId);
       if (!token) return { error: "github is not connected — add a fine-grained personal access token in the GitHub panel" };
       const repo = args.repo || ctx.repo;
       if (!repo) return { error: "no repo selected" };
+      const path = String(args.path);
+      const branch = String(args.branch || ctx.branch || "");
+      const hasFind = typeof args.find === "string" && args.find !== "";
+      let content: string;
+      if (hasFind) {
+        if (typeof args.replace !== "string") return { error: "replace is required with find: send the new text that should take the place of find." };
+        if (typeof args.content === "string" && args.content.trim() !== "") return { error: "send either find + replace or content, not both." };
+        let cur: any;
+        try {
+          cur = await ghApi.readFile(repo, path, branch, token.accessToken);
+        } catch (e: any) {
+          return { error: `could not read ${path} to edit it: ${e.message}` };
+        }
+        if (cur.truncated) return { error: `${path} is bigger than 20000 chars, so find/replace only works inside the first 20000 chars. Pick a find text from the part repo_read_file showed, or send content for a full rewrite.` };
+        const res = applyFindReplace(String(cur.content || ""), args.find, args.replace, Boolean(args.all));
+        if (!res.hits) return { error: `find text not found in ${path}. Call repo_read_file and copy the exact text (same spaces and line breaks) into find.` };
+        if (res.hits > 1 && !args.all) return { error: `find text appears ${res.hits} times in ${path}. Use a longer find text that matches exactly once (or set all to true).` };
+        content = res.content;
+      } else {
+        if (typeof args.content !== "string") return { error: "missing required arguments: send content (full file content) or find + replace (small edit)." };
+        content = args.content;
+      }
       const payload = {
         repo: String(repo),
-        branch: String(args.branch || ctx.branch || ""),
-        path: String(args.path),
-        content: String(args.content ?? ""),
+        branch,
+        path,
+        content,
         message: String(args.message || `chore: update ${args.path} via chromed`),
       };
       if (!ctx.autoApprove?.repo) {
