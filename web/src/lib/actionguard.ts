@@ -30,9 +30,36 @@ export function looksLikeActionPromise(text: string): boolean {
   return t.length > 0 && t.length < 1400 && PROMISE_RE.test(t);
 }
 
+// A plain edit order to the active repo, with no file name: "make the blue flame brighter", "fix the sidebar".
+const NON_EDIT_OBJECT_RE =
+  /\b(?:make|write|tell|give|create|come up with|generate|do)\s+(?:me\s+|us\s+)?(?:a|an|the|some)?\s*(?:joke|poem|story|song|rap|essay|list|plan|sentence|caption|tweet|name|excuse|guess|wish|prediction|sandwich|coffee|playlist|roast|compliment|summary|answer|question|decision|choice)\b/i;
+
+const EDIT_OPENER_RE =
+  /^(?:[\s,]*(?:and|also|now|ok|okay|alright|ight|so|then|hey|yo|bro|dawg|pls|please|can you|could you|would you|will you|go ahead and|i want you to|i need you to|let'?s|lets|just|quickly|really|maybe|actually|again))*[\s,]*(?:make|turn|change|update|fix|adjust|tweak|alter|modify|set|swap|switch|replace|move|resize|brighten|darken|enlarge|shrink|add|remove|delete|rename|improve|redo|rewrite|refactor|restyle|redesign|polish|put)\b/i;
+
+// Words that describe a look or code change: "brighter", "more bright", "less cluttered".
+const CHANGE_WORD_RE =
+  /\b(?:brighter|dimmer|darker|lighter|bigger|smaller|larger|shorter|taller|wider|narrower|thicker|thinner|faster|slower|bolder|softer|cleaner|simpler|calmer|warmer|cooler|bluer|redder|greener|smoother|sleeker|rounder|shinier|glowier|louder|quieter|deeper|higher|lower|(?:more|less|much|way|even|a bit|a little|slightly|really|super|extra|too)\s+(?:bright|dark|light|big|small|large|fast|slow|clean|simple|calm|bold|soft|wide|tall|short|visible|noticeable|readable|rounded|colorful|colourful|vibrant|glowy|glowing|blue|red|green|neon|strong|subtle|smooth|sleek|modern|minimal|compact|spacious|dense|cluttered|dim|sharp|blurry|clear|round))\b/i;
+
+// UI or code things a plain edit order can point at without naming a file.
+const CHANGE_TARGET_RE =
+  /\b(?:flame|pill|button|btn|sidebar|menu|page|site|website|css|theme|palette|text|colour|color|icon|card|layout|header|footer|panel|modal|badge|input|toggle|switch|animation|effect|glow|shadow|border|font|spacing|logo|avatar|chat|bubble|banner|tab|dashboard|component|style|code|file|repo|readme|function|route|api|bot|webhook|landing|nav|navbar)\b/i;
+
+/** A plain edit order: starts with an edit verb and points at a look/code change or a UI/code thing. */
+export function looksLikePlainEditAsk(text: string): boolean {
+  const t = String(text || "").trim();
+  if (!t || t.length > 1200) return false;
+  if (!EDIT_OPENER_RE.test(t)) return false;
+  if (NON_EDIT_OBJECT_RE.test(t)) return false;
+  return CHANGE_WORD_RE.test(t) || CHANGE_TARGET_RE.test(t);
+}
+
 /** True when the user asked for a file or code change. */
 export function looksLikeEditAsk(text: string): boolean {
-  return EDIT_ASK_RE.test(String(text || ""));
+  const t = String(text || "").trim();
+  if (!t || t.length > 1200) return false;
+  if (NON_EDIT_OBJECT_RE.test(t)) return false;
+  return EDIT_ASK_RE.test(t) || looksLikePlainEditAsk(t);
 }
 
 /** True when a short reply claims the change is already done. */
