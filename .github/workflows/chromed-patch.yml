@@ -16,7 +16,7 @@ jobs:
       - name: apply patch
         run: |
           set -euo pipefail
-          tr -d '\r\n ' < .github/patch4.b64 | base64 -d | gunzip > /tmp/p.diff
+          gunzip -c .github/patch4.b64 > /tmp/p.diff
           got=$(md5sum /tmp/p.diff | cut -d' ' -f1)
           echo "patch md5: $got"
           [ "$got" = "aa1a25b11e5d2c9882ae42ec5f499692" ]
