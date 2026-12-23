@@ -3,6 +3,7 @@ import "./globals.css";
 import "./extra.css";
 import "./polish.css";
 import "./theme.css";
+import "./ultracode.css";
 import { ModeToggle } from "./mode-toggle";
 
 export const metadata: Metadata = {

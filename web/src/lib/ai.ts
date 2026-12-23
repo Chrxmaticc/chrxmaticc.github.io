@@ -748,7 +748,8 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
       ...(row.kiloFirst && allow("kilo") ? kilo.slice(1) : []),
     ];
 
-    for (const ep of eps) {
+    for (let ei = 0; ei < eps.length; ei++) {
+      const ep = eps[ei];
       if (tried.has(ep.name)) continue;
       const left = endAt - Date.now();
       if (left < 1500) break;
@@ -768,7 +769,11 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
           }
         : null;
       try {
-        const base: EndpointOpts = { temperature, maxTokens, tools: opts.tools, signal: opts.signal, timeoutMs: Math.min(left, ep.name.startsWith("kilo:") ? 15000 : 25000) };
+        // Give slow reasoning models real time, but keep a slice of the budget for the next provider.
+        const cap = ep.name.startsWith("kilo:") ? 35000 : 40000;
+        const more = eps.slice(ei + 1).some((x) => !tried.has(x.name));
+        const reserve = more ? Math.min(10000, Math.floor(left * 0.3)) : 0;
+        const base: EndpointOpts = { temperature, maxTokens, tools: opts.tools, signal: opts.signal, timeoutMs: Math.max(2000, Math.min(left - reserve, cap)) };
         if (stream) return await tryEndpointStream(ep, messages, { ...base, stream });
         return await tryEndpoint(ep, messages, base);
       } catch (e: any) {

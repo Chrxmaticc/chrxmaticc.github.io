@@ -410,7 +410,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         tools: lastTry ? undefined : tools,
         signal: opts.signal,
         // Keep time for the final text.
-        timeoutMs: lastTry ? Math.max(4000, timeLeft() - 3000) : Math.max(8000, Math.min(timeLeft() - 11000, 30000)),
+        timeoutMs: lastTry ? Math.max(4000, timeLeft() - 3000) : Math.max(12000, Math.min(timeLeft() - 11000, 60000)),
         stream: emit
           ? {
               onReset: () => {
