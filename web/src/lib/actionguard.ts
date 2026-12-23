@@ -75,7 +75,7 @@ export const SIDE_EFFECT_TOOL_RE = /^(repo_write_file|repo_create_issue|send_ema
 export function actionNudge(opts: { tools: string[]; editTools: boolean; claimedDone: boolean }): string {
   const list = opts.tools.length ? opts.tools.join(", ") : "none";
   const how = opts.editTools
-    ? "To edit files: call repo_read_file for the current file if you need it, then repo_write_file with repo, path, the full new content and a commit message (it waits for the user's approval unless auto-approve is on)."
+    ? "To edit files: call repo_read_file for the current file first, then repo_write_file with repo, path, find (the exact text to replace), replace (the new text) and a commit message — no content needed for a small change. Use content only for a new file or a full rewrite. Never paste the file or a code block in chat. (It waits for the user's approval unless auto-approve is on.)"
     : "File writing (repo_write_file) is not enabled for this bot. Tell the user to tick repo_write_file in the bot's tools, then try again.";
   return (
     "system note (not a new request): " +

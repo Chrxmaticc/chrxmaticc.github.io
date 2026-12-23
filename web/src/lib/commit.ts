@@ -211,8 +211,15 @@ export async function commitReply(o: {
   const out: string[] = [];
   const seen = new Set<string>();
   let noPath = 0;
+  let samePath = "";
   const checked = new Set<string>();
   for (const blk of blks) {
+    // Code that is exactly the current file changes nothing: do not commit it (and never echo it back).
+    const sameFile = reads.find((f) => f.content && f.content.trim() === blk.code.trim());
+    if (sameFile) {
+      samePath = sameFile.path;
+      continue;
+    }
     const explicit = lastPath(blk.before) || (blks.length === 1 ? lastPath(prose) || lastPath(o.userText) : "");
     let raw = explicit;
     if (!raw) {
@@ -234,6 +241,7 @@ export async function commitReply(o: {
     if (/"error"\s*:/.test(r) || /pending_approval/.test(r)) break;
   }
   if (out.length) return [...new Set(out)].join("\n");
+  if (samePath) return `that code is identical to the current \`${samePath}\` — nothing changed, so i didn't commit. tell me what to change and i'll edit it.`;
   if (noPath) {
     const names = [...checked];
     return names.length
