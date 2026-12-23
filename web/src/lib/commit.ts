@@ -97,6 +97,55 @@ export function writeResultReply(result: string): string {
   return "";
 }
 
+/** Normalized code lines long enough to compare two files. */
+function codeLines(s: string): string[] {
+  return String(s || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/\s+/g, " "))
+    .filter((l) => l.length >= 4);
+}
+
+/** True when a fenced block's language can live in this file path (empty language = any file). */
+function langMatchesFile(lang: string, path: string): boolean {
+  const l = String(lang || "").toLowerCase();
+  if (!l) return true;
+  if (/^(?:css|scss|sass|less|postcss)$/.test(l)) return /\.(?:css|scss|sass|less)$/i.test(path);
+  if (/^(?:ts|tsx|typescript)$/.test(l)) return /\.(?:tsx?|jsx?)$/i.test(path);
+  if (/^(?:js|jsx|javascript|mjs|cjs)$/.test(l)) return /\.(?:[cm]?jsx?|tsx?)$/i.test(path);
+  if (/^(?:html?|xml)$/.test(l)) return /\.(?:html?|xml|tsx?|jsx?|vue|svelte)$/i.test(path);
+  if (/^(?:json|jsonc)$/.test(l)) return /\.(?:json|jsonc)$/i.test(path);
+  if (/^(?:md|markdown)$/.test(l)) return /\.(?:md|markdown)$/i.test(path);
+  if (/^(?:py|python)$/.test(l)) return /\.py$/i.test(path);
+  if (/^(?:ya?ml)$/.test(l)) return /\.ya?ml$/i.test(path);
+  if (/^(?:sh|bash|shell|zsh)$/.test(l)) return /\.(?:sh|bash|zsh)$/i.test(path);
+  return true;
+}
+
+/** Share (0..1) of pasted code lines that already exist in a read file. */
+export function codeFit(code: string, lang: string, file: { path: string; content: string }): number {
+  if (!langMatchesFile(lang, file.path)) return 0;
+  const have = new Set(codeLines(file.content));
+  const lines = codeLines(code);
+  if (!lines.length || !have.size) return 0;
+  let hit = 0;
+  for (const l of lines) if (have.has(l)) hit += 1;
+  return hit / lines.length;
+}
+
+/** Minimum line overlap before pasted code counts as belonging to a read file. */
+const READ_MATCH_MIN = 0.15;
+
+/** The read file whose content best matches the pasted code (newest read wins a tie). */
+function matchReadFile(code: string, lang: string, reads: { path: string; content: string }[]): { path: string; fit: number } | null {
+  let best: { path: string; fit: number } | null = null;
+  for (const f of reads) {
+    if (!f.path || !f.content) continue;
+    const fit = codeFit(code, lang, f);
+    if (fit > 0 && (!best || fit >= best.fit)) best = { path: f.path, fit };
+  }
+  return best;
+}
+
 /** System note for a model that pasted code instead of calling repo_write_file. */
 export function commitNudge(path: string, repo?: string): string {
   return (
@@ -118,6 +167,8 @@ export async function commitReply(o: {
   userText: string;
   steps: { tool: string; args: string; result: string }[];
   lastRead?: string;
+  /** Files read with repo_read_file this turn (path + content); used to confirm pasted code belongs to a file. */
+  reads?: { path: string; content: string }[];
   repo: string;
   msLeft: number;
   call: (name: string, args: string) => Promise<string>;
@@ -138,6 +189,12 @@ export async function commitReply(o: {
   const repo = repoFromText(o.userText) || repoFromSteps(o.steps) || o.repo;
   if (!repo) return "which repo should i commit to? give me owner/name and the file path, then say commit.";
   const prose = String(src || "").replace(/```[\s\S]*?```/g, " ");
+  // Every file read this turn, with its real content, so a pasted block can be matched to the right file.
+  const reads: { path: string; content: string }[] = [];
+  for (const f of o.reads || []) {
+    if (f?.path && typeof f.content === "string" && f.content) reads.push({ path: f.path, content: f.content });
+  }
+  if (o.lastRead && !reads.some((f) => f.path === o.lastRead)) reads.push({ path: o.lastRead, content: "" });
   let tree: string[] = [];
   const resolve = async (p: string) => {
     if (!p || p.includes("/") || o.msLeft < 4000) return p;
@@ -154,8 +211,16 @@ export async function commitReply(o: {
   const out: string[] = [];
   const seen = new Set<string>();
   let noPath = 0;
+  const checked = new Set<string>();
   for (const blk of blks) {
-    const raw = lastPath(blk.before) || (blks.length === 1 ? lastPath(prose) || lastPath(o.userText) || o.lastRead || "" : "");
+    const explicit = lastPath(blk.before) || (blks.length === 1 ? lastPath(prose) || lastPath(o.userText) : "");
+    let raw = explicit;
+    if (!raw) {
+      // No file named. Never guess the last read file blindly: use a read file only when the pasted code matches its content.
+      for (const f of reads) if (f.path && f.content && langMatchesFile(blk.lang, f.path)) checked.add(f.path);
+      const hit = matchReadFile(blk.code, blk.lang, reads);
+      if (hit && hit.fit >= READ_MATCH_MIN) raw = hit.path;
+    }
     const p = await resolve(raw);
     if (!p || seen.has(p)) {
       noPath += 1;
@@ -169,5 +234,11 @@ export async function commitReply(o: {
     if (/"error"\s*:/.test(r) || /pending_approval/.test(r)) break;
   }
   if (out.length) return [...new Set(out)].join("\n");
-  return noPath ? "which file should i commit? give me the path like src/file.js and say commit." : o.reply;
+  if (noPath) {
+    const names = [...checked];
+    return names.length
+      ? `the pasted code doesn't match ${names.map((n) => `\`${n}\``).join(", ")}, so i didn't commit it there. which file should i commit? give me the path like src/file.js and say commit.`
+      : "which file should i commit? give me the path like src/file.js and say commit.";
+  }
+  return o.reply;
 }
