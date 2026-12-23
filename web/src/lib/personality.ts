@@ -102,6 +102,7 @@ export function pickSmartModel(prompt: string): Exclude<ModelKey, "auto"> {
   if (/(step by step|after that|and then|first .*(then|next)|multi.?step|research|investigate|compare|audit|architecture|debug|traceback|root cause)/.test(p)) score += 2;
   if (/(search|find|latest|news|today|current|check|look up|browse|github)/.test(p)) score += 2;
   if (/(clone|website|web ?page|landing page|html|css|scrape|inspect|fetch|download|terminal|shell|command|email|discord|spotify|memory|remember|deploy|github repo|find.*repo|source repo|source code)/.test(p)) score += 2;
+  if (/(edit|update|change|fix|replace|rename|delete|remove|refactor|redesign|restyle|brighten|resize|theme|css|style|color|colour|font|sidebar|button|layout|flame)/.test(p)) score += 2;
   if (/(hi|hello|yo|sup|hey|thanks|thx|lol|fr)\b/.test(p) && prompt.length < 40) score -= 2;
   if (score <= 0) return "speedster";
   if (score <= 2) return "creative";

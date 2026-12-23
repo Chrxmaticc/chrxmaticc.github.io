@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Markdown } from "../md";
 import { BotSigil, Icon, type IconName } from "../icons";
-import { api, copyToClipboard, type Bot, type ChatMsg, type Step, type SubResult } from "./shared";
+import { api, copyToClipboard, type Bot, type ChatMsg, type RepoEdit, type Step, type SubResult } from "./shared";
 
 /* ── pick menu ────────────────────────────────────────── */
 
@@ -102,6 +102,65 @@ export function Steps({ steps, open, live }: { steps: Step[]; open?: boolean; li
         ))}
       </ol>
     </details>
+  );
+}
+
+/** Auto-approved repo edit: old vs new lines in chat, with a one-click revert. */
+function DiffCard({ e }: { e: RepoEdit }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [err, setErr] = useState("");
+  async function revert() {
+    if (busy || done || !e.revertId) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await api("/api/repo/revert", { method: "POST", body: JSON.stringify({ id: e.revertId }) });
+      setDone(true);
+    } catch (ex: any) {
+      setErr(ex?.message || "revert failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className={`diff-card ${done ? "reverted" : ""}`}>
+      <div className="diff-head">
+        <span className="tag">{e.created ? "new file" : "auto-committed"}</span>
+        <b className="diff-path" title={e.path}>{e.path}</b>
+        <span className="diff-stat add">+{e.added}</span>
+        <span className="diff-stat del">-{e.removed}</span>
+        {e.url ? <a className="diff-link" href={e.url} target="_blank" rel="noreferrer">commit</a> : null}
+        <button type="button" className="btn sm diff-revert" onClick={revert} disabled={busy || done || !e.revertId} title="commit the old content back">
+          <Icon name={done ? "check" : "refresh"} size={13} /> {done ? "reverted" : busy ? "reverting…" : "revert"}
+        </button>
+      </div>
+      {e.diff && e.diff.length > 0 && (
+        <pre className="diff-view">
+          {e.diff.map((d, i) => (
+            <span key={i} className={`dl ${d.t === "+" ? "add" : d.t === "-" ? "del" : "ctx"}`}>
+              {d.t === " " ? "  " : d.t + " "}
+              {d.n}
+              {"\n"}
+            </span>
+          ))}
+        </pre>
+      )}
+      {e.more ? <div className="diff-more dim">… {e.more} more changed lines</div> : null}
+      {done && <div className="diff-note">reverted — the old content is committed back.</div>}
+      {err && <div className="diff-note err"><Icon name="alert" size={12} /> {err}</div>}
+    </div>
+  );
+}
+
+export function EditDiffs({ edits }: { edits?: RepoEdit[] }) {
+  if (!edits?.length) return null;
+  return (
+    <div className="edits">
+      {edits.map((e, i) => (
+        <DiffCard key={e.revertId || `${e.path}-${i}`} e={e} />
+      ))}
+    </div>
   );
 }
 
@@ -364,6 +423,7 @@ export function MessageView({
               </div>
             ) : null}
             {m.steps && m.steps.length > 0 ? <Steps steps={m.steps} open live /> : null}
+            {m.edits && m.edits.length > 0 ? <EditDiffs edits={m.edits} /> : null}
             {!m.text && !m.thinking && !(m.steps && m.steps.length) ? (
               <div className="bub">
                 <span className="thinking"><i /><i /><i /></span>
@@ -387,6 +447,7 @@ export function MessageView({
         )}
         {!m.pending && <Images images={m.images} />}
         {!m.pending && <Steps steps={m.steps || []} />}
+        {!m.pending && <EditDiffs edits={m.edits} />}
         {!m.pending && (m.text || m.images?.length) && (
           <div className="msg-actions">
             {m.text && (

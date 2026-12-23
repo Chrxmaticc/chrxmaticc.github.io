@@ -32,6 +32,7 @@ import {
 } from "./actionguard";
 import { looksLikeCommitAsk, pickCodeBlock, commitPathFrom, commitNudge, commitReply } from "./commit";
 import { effortFor, type EffortKey } from "./effort";
+import type { RepoEdit } from "./diff";
 import { repoContext } from "./repocontext";
 import { fixToolCall, toPlainMessages, fileReply } from "./aifix";
 
@@ -66,6 +67,8 @@ export interface RunResult {
   learned?: boolean;
   /** What the model was thinking while it worked (reasoning text). */
   thinking?: string;
+  /** Auto-approved repo edits in this turn, with their line diffs and revert ids. */
+  edits?: RepoEdit[];
 }
 
 /** Live events sent while a bot turn runs (used by the streaming chat API). */
@@ -74,7 +77,8 @@ export type AgentEvent =
   | { type: "text"; delta: string }
   | { type: "reset" }
   | { type: "tool"; index: number; tool: string; args: string }
-  | { type: "result"; index: number; tool: string; result: string; ms?: number };
+  | { type: "result"; index: number; tool: string; result: string; ms?: number }
+  | { type: "repo_edit"; edit: RepoEdit };
 
 /** Lowercase and straighten curly quotes so the checks see what the model wrote. */
 function normText(s: string): string {
@@ -199,6 +203,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       "Always write a short message to the user in the same turn as your tool calls: one casual sentence in your own voice about what you are about to do or what you just found. Never send a turn with only tool calls and no words.",
       "Make tool calls only through the real tool call system. Never type fake tool tags like <tool_call>, <tool call>, <tool arg cmd> or raw JSON tool objects in your reply text. If you feel the urge to write a tag, call the tool instead.",
       "Never end a turn with just a promise like 'let me edit the file' or 'i'll update it'. If the user asked for a change, call the tool in the same turn and answer only after the tool result comes back. Do not say something is done until a tool result shows it is done. To edit a repo file: call repo_read_file for the current content first. For a small change, call repo_write_file with path, find (the exact text from the file to replace), replace (the new text) and NO content — the edit is applied for you, so never rewrite the whole file for a small change. Use repo_write_file with content only for a new file or a full rewrite (full new content) plus a commit message. NEVER paste a whole file, a code block or a diff in chat for an edit ask on a connected repo — even a short plain ask with no file name like 'make the flame brighter' or 'make it bigger'. Put the full new file content in repo_write_file's content field instead. The only time you paste file code is when the user asks to see it (show, print, preview, explain, paste the code) or says not to commit. When the user says commit or push, or has a connected repo and asks to fix, update or add code (and did not ask to only see the code), commit it with repo_write_file in the same turn: never paste the code in chat. Then reply with the commit link, the pending-approval note, or the exact GitHub error and what to fix from the tool result.",
+      "Repo edit check: if repo_write_file returns an error (find text not found, refused, no change, missing argument), read the error, fix the arguments and call repo_write_file again in the same turn. After it succeeds, do not re-read the file; tell the user it is committed (the chat shows the line diff and a revert button).",
       "When you talk about repo files, use the real file list in this prompt and call repo_read_file before you edit or explain a file. Never guess file names or file contents. When the user asks to see or read a file, paste its full content in a code block.",
       "If the user asked you to run a command, send email, or change repo files, do it with tools.",
       "For questions about the real world (songs, albums, artists, people, places, news, products, events, games, guessing a song or album from a title or lyric), call web_search before you answer and use its results. Do not answer from a single Wikipedia page or from memory: read the Google/DuckDuckGo/Bing results, and if they are unclear, search again with a sharper query (add words like album, artist, lyrics, year, soundtrack) or call fetch_url on the best link. If web_search returns an error or zero results, the search failed (engines blocked or down) — that never means the song, album, artist or thing does not exist. Tell the user web search is down and try other queries or fetch_url. Only say something does not exist when real results show it.",
@@ -227,9 +232,13 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const messages: ChatMsg[] = [{ role: "system", content: system }, ...history, { role: "user", content: userText }];
 
   const chosenModel: ModelKey = opts.modelOverride || bot.model || "auto";
-  const modelKey = chosenModel === "auto" ? pickSmartModel(userText) : chosenModel;
+  // Auto model: a repo edit or commit ask needs a strong model, even when the prompt is short.
+  const autoPick = pickSmartModel(userText);
+  const hardAsk = Boolean(gh?.accessToken && bot.repo) && (commitAsk || looksLikeEditAsk(userText));
+  const modelKey: ModelKey = chosenModel === "auto" ? (hardAsk && (autoPick === "speedster" || autoPick === "creative" || autoPick === "efficient") ? "genius" : autoPick) : chosenModel;
   const steps: RunResult["steps"] = [];
   const images: string[] = [];
+  const edits: RepoEdit[] = [];
   let reply = "";
   let model = "";
   let provider = "";
@@ -348,6 +357,16 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         const d = JSON.parse(result);
         const p = String(d.path || "");
         if (typeof d?.content === "string" && !readFiles.some((f) => f.path === p && f.content === d.content)) readFiles.push({ path: p, content: d.content });
+      } catch {}
+    }
+    if (name === "repo_write_file") {
+      try {
+        const d = JSON.parse(result);
+        if (d?.auto_approved) {
+          const edit: RepoEdit = { path: String(d.path || ""), repo: d.repo, url: d.url, commit: d.commit, created: Boolean(d.created), added: Number(d.added) || 0, removed: Number(d.removed) || 0, more: Number(d.more) || 0, diff: Array.isArray(d.diff) ? d.diff : [], revertId: String(d.revert_id || "") };
+          edits.push(edit);
+          emit?.({ type: "repo_edit", edit });
+        }
       } catch {}
     }
     slot.ms = Date.now() - started;
@@ -587,5 +606,5 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     await insert(col(userId, "activity"), { bot: bot.name, kind: "chat", text: userText.slice(0, 120), meta: { model, provider, error: error || null } });
   }
 
-  return { bot, reply, steps, images, model, provider, error, learned: usedLearned, thinking: thinking.trim() || undefined };
+  return { bot, reply, steps, images, model, provider, error, learned: usedLearned, thinking: thinking.trim() || undefined, edits };
 }

@@ -213,7 +213,32 @@ export async function readFile(repo: string, pathname: string, branch: string, t
   return { path: r.path, sha: r.sha, size: r.size, content: text.slice(0, 20000), truncated: text.length > 20000 };
 }
 
-export async function writeFile(repo: string, pathname: string, content: string, message: string, branch: string, token: string) {
+/** Read the whole file (no 20k cap), for diffs and reverts. */
+export async function readFileRaw(repo: string, pathname: string, branch: string, token: string) {
+  const { owner, repo: name } = parseRepo(repo);
+  const r = await gh<any>(`/repos/${owner}/${name}/contents/${encodeURIComponent(pathname).replace(/%2F/g, "/")}${branch ? `?ref=${encodeURIComponent(branch)}` : ""}`, token);
+  if (Array.isArray(r) || r.type !== "file") throw new Error("not a file");
+  const text = Buffer.from(r.content || "", r.encoding === "base64" ? "base64" : "utf8").toString("utf8");
+  return { path: r.path, sha: r.sha, size: r.size, content: text };
+}
+
+export async function deleteFile(repo: string, pathname: string, message: string, branch: string, token: string) {
+  const { owner, repo: name } = parseRepo(repo);
+  const p = `/repos/${owner}/${name}/contents/${encodeURIComponent(pathname).replace(/%2F/g, "/")}`;
+  const cur = await gh<any>(`${p}${branch ? `?ref=${encodeURIComponent(branch)}` : ""}`, token);
+  if (!cur?.sha) throw new Error("not a file");
+  try {
+    const r = await gh<any>(p, token, {
+      method: "DELETE",
+      body: JSON.stringify({ message: message || `chore: delete ${pathname} via chromed`, sha: cur.sha, ...(branch ? { branch } : {}) }),
+    });
+    return { commit: r.commit?.sha, url: r.commit?.html_url, path: pathname };
+  } catch (e: any) {
+    throw new Error(await explainWriteError(owner, name, pathname, branch, token, e));
+  }
+}
+
+export async function writeFile(repo: string, pathname: string, content: string, message: string, branch: string, token: string, force = false) {
   const { owner, repo: name } = parseRepo(repo);
   const p = `/repos/${owner}/${name}/contents/${encodeURIComponent(pathname).replace(/%2F/g, "/")}`;
   let sha: string | undefined;
@@ -225,11 +250,13 @@ export async function writeFile(repo: string, pathname: string, content: string,
   } catch {
     // new file
   }
-  // Refuse a placeholder or stub that would wipe an existing file. Always write the full new content.
+  // Refuse a placeholder or tiny stub that would wipe an existing file (a revert skips this). Always write the full new content.
   const t = String(content || "").trim();
-  if (oldSize > 400 && t.length < oldSize * 0.2) {
-    const hint = t.length < 200 && /placeholder|todo|tbd|coming soon|wip/i.test(t) ? " (it looks like a placeholder)" : " (it looks cut off or like a stub)";
-    throw new Error(`refused: the new content for ${pathname} is ${t.length} chars, but the current file is ${oldSize} chars${hint}. Read the file with repo_read_file first, then send the full new file content.`);
+  const placeholder = t.length < 160 && /^(?:\/\*|\/\/|#|<!--)?\s*(?:placeholder|todo|tbd|coming soon|wip)\b/i.test(t);
+  const wiped = oldSize > 1000 && t.length < oldSize * 0.12;
+  if (!force && (wiped || (placeholder && oldSize > 300))) {
+    const hint = placeholder ? " (it looks like a placeholder)" : " (it is a tiny stub next to the old file)";
+    throw new Error(`refused: the new content for ${pathname} is ${t.length} chars, but the current file is ${oldSize} chars${hint}. Read the file with repo_read_file first, then send the full new file content, or use find + replace for a small edit.`);
   }
   let r: any;
   try {

@@ -5,6 +5,7 @@
 import type { ToolDef } from "./ai";
 import { clipToolOut } from "./aifix";
 import * as ghApi from "./github";
+import { lineDiff } from "./diff";
 import { sendEmail, recentEmail } from "./email";
 import { webSearch, fetchUrl, isBlockedHost } from "./search";
 import { imageUrl } from "./ai";
@@ -358,9 +359,33 @@ const TOOLS: Tool[] = [
         return { status: "pending_approval", id: pending.id, note: "Tell the user the repo change is waiting for their OK in the Approvals list." };
       }
       try {
+        // Read the old file in full first: needed for the line diff in chat and for one-click revert.
+        let existing: { content: string } | null = null;
+        try {
+          existing = await ghApi.readFileRaw(repo, payload.path, payload.branch, token.accessToken);
+        } catch {
+          existing = null;
+        }
+        const before = existing ? existing.content : "";
+        if (existing && before === payload.content) {
+          return { error: `no change: the new content for ${payload.path} is identical to the current file, so nothing was committed. Change something first.` };
+        }
         const r = await ghApi.writeFile(repo, payload.path, payload.content, payload.message, payload.branch, token.accessToken);
-        await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "repo", text: `committed ${args.path} to ${repo} (auto-approved)`, meta: r });
-        return r;
+        const df = lineDiff(before, payload.content, 30);
+        const meta = { ...r, repo: String(repo), branch: payload.branch, path: payload.path, existed: Boolean(existing), before, reverted: false };
+        const act: any = await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "repo", text: `committed ${args.path} to ${repo} (auto-approved)`, meta });
+        return {
+          ...r,
+          repo: String(repo),
+          auto_approved: true,
+          created: !existing,
+          added: df.added,
+          removed: df.removed,
+          more: df.more,
+          diff: df.diff,
+          revert_id: String(act?.id || ""),
+          note: "committed. The chat shows the old/new line diff with a one-click revert button.",
+        };
       } catch (e: any) {
         return { error: e.message };
       }

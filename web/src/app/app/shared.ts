@@ -59,6 +59,22 @@ export interface Bot {
 
 export interface Step { tool: string; args: string; result: string }
 
+export interface DiffLine { t: string; n: string }
+
+/** An auto-approved repo edit shown in chat, with its old/new line diff and a revert button. */
+export interface RepoEdit {
+  path: string;
+  repo?: string;
+  url?: string;
+  commit?: string;
+  created?: boolean;
+  added: number;
+  removed: number;
+  more?: number;
+  diff: DiffLine[];
+  revertId?: string;
+}
+
 export interface SubResult {
   botId?: string;
   name: string;
@@ -80,6 +96,7 @@ export interface ChatMsg {
   prompt?: string;
   model?: string;
   steps?: Step[];
+  edits?: RepoEdit[];
   images?: string[];
   files?: string[];
   results?: SubResult[];

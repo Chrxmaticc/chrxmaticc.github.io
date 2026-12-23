@@ -15,6 +15,7 @@ import {
   type Attachment,
   type Bot,
   type ChatMsg,
+  type RepoEdit,
   type Step,
   type Strategy,
   type SubResult,
@@ -393,6 +394,7 @@ export default function AppPage() {
         let acc = "";
         let think = "";
         let steps: Step[] = [];
+        let edits: RepoEdit[] = [];
         let finalMsg: ChatMsg | null = null;
         const patch = (fn: (m: ChatMsg) => ChatMsg) =>
           setMessages((m) => {
@@ -416,7 +418,8 @@ export default function AppPage() {
             acc = "";
             think = "";
             steps = [];
-            patch((m) => ({ ...m, text: "", thinking: "", steps: [] }));
+            edits = [];
+            patch((m) => ({ ...m, text: "", thinking: "", steps: [], edits: [] }));
           } else if (ev.type === "tool") {
             steps = [...steps, { tool: String(ev.tool || "tool"), args: String(ev.args || ""), result: "" }];
             patch((m) => ({ ...m, steps: [...steps] }));
@@ -424,6 +427,11 @@ export default function AppPage() {
             const idx = typeof ev.index === "number" ? ev.index : steps.length - 1;
             if (steps[idx]) steps = steps.map((s, i) => (i === idx ? { ...s, result: String(ev.result ?? "") } : s));
             patch((m) => ({ ...m, steps: [...steps] }));
+          } else if (ev.type === "repo_edit") {
+            if (ev.edit) {
+              edits = [...edits, ev.edit];
+              patch((m) => ({ ...m, edits: [...edits] }));
+            }
           } else if (ev.type === "done") {
             finalMsg = {
               kind: "bot",
@@ -433,6 +441,7 @@ export default function AppPage() {
               prompt: opts.wire,
               model: ev.model,
               steps: Array.isArray(ev.steps) ? ev.steps : steps,
+              edits: Array.isArray(ev.edits) ? ev.edits : edits,
               images: ev.images,
               thinking: String(ev.thinking || think || "") || undefined,
             };

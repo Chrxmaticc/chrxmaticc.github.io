@@ -68,6 +68,7 @@ export async function POST(req: Request) {
               type: "done",
               reply: r.reply,
               steps: r.steps,
+              edits: r.edits || [],
               images: r.images,
               model: r.model,
               provider: r.provider,
@@ -102,7 +103,7 @@ export async function POST(req: Request) {
       effort: effortKey,
       history: past,
     });
-    return ok({ reply: r.reply, steps: r.steps, images: r.images, model: r.model, provider: r.provider, learned: Boolean(r.learned), thinking: r.thinking || "", bot: { id: r.bot.id, name: r.bot.name } });
+    return ok({ reply: r.reply, steps: r.steps, edits: r.edits || [], images: r.images, model: r.model, provider: r.provider, learned: Boolean(r.learned), thinking: r.thinking || "", bot: { id: r.bot.id, name: r.bot.name } });
   } catch (e: any) {
     const msg = String(e?.message || "chat failed");
     if (msg === "bot not found") return bad("bot not found — make a bot first", 404);

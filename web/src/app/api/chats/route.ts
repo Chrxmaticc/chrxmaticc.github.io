@@ -23,7 +23,7 @@ function cleanMessages(raw: unknown): any[] {
     }
     if (s.error) clean.error = true;
     if (typeof s.thinking === "string" && s.thinking) clean.thinking = s.thinking.slice(0, 60000);
-    for (const k of ["steps", "images", "files", "results"]) {
+    for (const k of ["steps", "images", "files", "results", "edits"]) {
       if (Array.isArray(s[k])) clean[k] = s[k];
     }
     if (!clean.text && !clean.steps?.length && !clean.results?.length && !clean.images?.length) continue;

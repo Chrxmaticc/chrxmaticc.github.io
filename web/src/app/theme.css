@@ -462,3 +462,25 @@ kbd { background: var(--surface); color: var(--muted); }
   .app .power-opt.ultra.on::before,
   .app .power-opt.ultra.on::after { animation: none; }
 }
+
+/* chat diff card for auto-approved repo edits */
+.app .edits { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.app .diff-card { border: 1px solid var(--border); border-radius: 16px; overflow: hidden; background: var(--surface); }
+.app .diff-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; font-size: 12px; }
+.app .diff-path { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.app .diff-stat { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; font-weight: 700; }
+.app .diff-stat.add { color: #1f8f55; }
+.app .diff-stat.del { color: #c43b3b; }
+.app .diff-link { color: var(--muted); font-size: 12px; text-decoration: underline; }
+.app .diff-link:hover { color: var(--text); }
+.app .diff-revert { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
+.app .diff-view { margin: 0; padding: 10px 12px; border-top: 1px solid var(--border); background: transparent; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; line-height: 1.55; overflow-x: auto; white-space: pre; border-radius: 0; }
+.app .diff-view .dl { display: block; padding: 0 6px; border-radius: 4px; }
+.app .diff-view .dl.add { background: rgba(31, 143, 85, 0.14); color: #177244; }
+.app .diff-view .dl.del { background: rgba(196, 59, 59, 0.13); color: #a52f2f; }
+.app .diff-view .dl.ctx { color: var(--muted); }
+.app .diff-more, .app .diff-note { padding: 8px 12px; font-size: 12px; border-top: 1px solid var(--border); }
+.app .diff-note.err { color: #c43b3b; display: flex; align-items: center; gap: 6px; }
+.app .diff-card.reverted { opacity: 0.68; }
+.app[data-mode="dark"] .diff-view .dl.add { color: #7be0a8; background: rgba(56, 190, 118, 0.16); }
+.app[data-mode="dark"] .diff-view .dl.del { color: #ff9a9a; background: rgba(230, 90, 90, 0.16); }
