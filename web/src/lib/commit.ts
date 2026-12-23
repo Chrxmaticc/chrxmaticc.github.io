@@ -98,13 +98,16 @@ export function writeResultReply(result: string): string {
 }
 
 /** System note for a model that pasted code instead of calling repo_write_file. */
-export function commitNudge(path: string): string {
+export function commitNudge(path: string, repo?: string): string {
   return (
-    "system note (not a new request): you pasted the code in your reply, but the user asked you to commit it, and no commit was made. " +
-    "Do NOT paste the code. Call repo_write_file now in this same turn" +
+    "system note (not a new request): you pasted file code in your reply, but the user asked for that change in the repo, and no commit was made. " +
+    "Do NOT paste the file, a diff or any code block in your reply. Never print the whole file. " +
+    "Call repo_write_file now in this same turn" +
+    (repo ? ` on repo "${repo}"` : " on the repo from the user's message or the active repo") +
     (path ? ` with path "${path}"` : " with the right repo path") +
-    ", the full new file content (the code you just wrote in your last message) and a short commit message. " +
-    "Use the repo from the user's message or the active repo. If the tool returns pending_approval, say it is waiting in the Approvals list. " +
+    ", the full new file content (the code you just wrote in your last message) in content, and a short commit message. " +
+    "After the tool result: reply in 1-2 short sentences in character (committed with link, waiting in Approvals, or the exact GitHub error and fix). " +
+    "If the tool returns pending_approval, say it is waiting in the Approvals list. " +
     "If it returns an error, copy the exact GitHub error and the fix from the tool result. Never say it is committed unless the tool result shows a commit."
   );
 }
