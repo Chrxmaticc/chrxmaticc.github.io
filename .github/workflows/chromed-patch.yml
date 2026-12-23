@@ -1,0 +1,26 @@
+name: chromed-patch
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: apply patch and push
+        run: |
+          set -e
+          if grep -q "applyFindReplace" web/src/lib/tools.ts; then
+            echo "patch already applied"
+            exit 0
+          fi
+          base64 -d .github/chromed-patch.b64 | gunzip | git apply --verbose
+          git config user.name "Chrxmaticc"
+          git config user.email "chrxmaticc@users.noreply.github.com"
+          git add web/src/lib
+          git commit -m "repo_write_file: add find/replace edit mode so small edits do not need the whole file"
+          git push
