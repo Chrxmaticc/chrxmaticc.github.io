@@ -217,11 +217,19 @@ export async function writeFile(repo: string, pathname: string, content: string,
   const { owner, repo: name } = parseRepo(repo);
   const p = `/repos/${owner}/${name}/contents/${encodeURIComponent(pathname).replace(/%2F/g, "/")}`;
   let sha: string | undefined;
+  let oldSize = 0;
   try {
     const cur = await gh<any>(`${p}${branch ? `?ref=${encodeURIComponent(branch)}` : ""}`, token);
     if (cur?.sha) sha = cur.sha;
+    if (typeof cur?.size === "number") oldSize = cur.size;
   } catch {
     // new file
+  }
+  // Refuse a placeholder or stub that would wipe an existing file. Always write the full new content.
+  const t = String(content || "").trim();
+  if (oldSize > 400 && t.length < oldSize * 0.2) {
+    const hint = t.length < 200 && /placeholder|todo|tbd|coming soon|wip/i.test(t) ? " (it looks like a placeholder)" : " (it looks cut off or like a stub)";
+    throw new Error(`refused: the new content for ${pathname} is ${t.length} chars, but the current file is ${oldSize} chars${hint}. Read the file with repo_read_file first, then send the full new file content.`);
   }
   let r: any;
   try {
