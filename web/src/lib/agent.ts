@@ -90,6 +90,17 @@ function normText(s: string): string {
     .trim();
 }
 
+/** System note for a model that read repo files for an edit ask but stopped before calling repo_write_file. */
+function readStallNudge(reads: { path: string }[]): string {
+  const names = [...new Set(reads.map((f) => f.path).filter(Boolean))].slice(-3);
+  return (
+    `system note (not a new request): you read ${names.length ? names.map((p) => "`" + p + "`").join(", ") : "the repo files"} but you have not called repo_write_file yet, so nothing changed. ` +
+    "The user asked for a change in the repo. Do not stop after reading, do not explain the whole file, and do not paste the file or a code block. " +
+    "Call repo_write_file now in this same turn: give repo, path, a short commit message, and either find (the exact text copied from the read result) + replace for a small edit, or content for a full rewrite or a new file. " +
+    "If repo_write_file returns an error, fix the arguments and call it again. If the repo or file is genuinely missing, ask the user one short question instead."
+  );
+}
+
 /** A reply that is a reflexive refusal, a "no access" excuse, or a legal lecture, not a real answer. */
 const REFUSAL_RE =
   /(as an ai\b|i'?m (?:sorry|afraid),? but\b|i (?:can'?t|cannot|won'?t|will not|am unable to|am not able to) (?:help|assist|do|comply|provide|create|write|generate|build|clone|copy|make|recreate|fulfill|fulfil|inspect|access|reach|browse|visit|verify|view|fetch|read|check|open|download|scrape|run|use)\b|i'?m (?:unable|not able) to (?:help|assist|do|comply|provide|create|write|generate|build|clone|copy|make|recreate|fulfill|fulfil|inspect|access|reach|browse|visit|verify|view|fetch|read|check|open|download|scrape)\b|i (?:can'?t|cannot) (?:assist|help) with (?:that|this)\b|against my (?:guidelines|policies|policy|ethics|programming)\b|violates? (?:my|our|the) (?:policy|guidelines|terms)\b|i'?m not (?:comfortable|able to help)\b|i must (?:decline|refuse)\b|i don'?t (?:think i can|feel comfortable)\b|(?:copyright|lawsuit|sued|legal action|trademark|intellectual property|plagiari[sz]m).{0,80}(?:can'?t|cannot|won'?t|not able|problem|issue|illegal|advise|consult|lawyer)|(?:can'?t|cannot|won'?t|unable|not able).{0,80}(?:copyright|lawsuit|sued|legal advice|lawyer|trademark|intellectual property|plagiari[sz]m)\b|(?:i|we) (?:don'?t|do not) have (?:any )?(?:repo|repository|file ?system|network|internet|web|shell|terminal|browser|website|site|actual) (?:access|tools?|ability|capability)?\b|(?:i|we) (?:don'?t|do not) have (?:any )?(?:access|tools?|ability|capability)\b|(?:no|without|not have|lack(?:ing|s)?) (?:any )?(?:repo|repository|file ?system|network|internet|web|shell|terminal|browser) access|(?:repo|repository|file ?system|network|internet|web|shell|terminal|browser) access.{0,30}(?:from here|in this chat|not available|unavailable)|(?:can'?t|cannot|unable to|not able to) (?:inspect|access|reach|browse|verify|clone|copy|fetch|open|see).{0,80}(?:from here|in this chat)|(?:private|personal)\s+(?:info|information|details)\b|(?:can'?t|cannot|won'?t|will not|not able to|unable to)\s+(?:share|give|provide|fetch|get|pull|find|show|send)\s+(?:someone'?s|anyone'?s|their|his|her|that person'?s)\b)/i;
@@ -151,7 +162,9 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const maxSteps = opts.maxSteps ?? eff.steps;
   // Always-on tools (repo writes still wait for approval unless auto-approve is on).
   const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file", "send_email", "list_email"])];
-  const imageAsk = looksLikeImageAsk(userText);
+  // Attached file text is context, not the ask: check the words the user typed without the attached-files block.
+  const askText = userText.split(/\n\n--- attached files ---/)[0].trim().slice(0, 4000);
+  const imageAsk = looksLikeImageAsk(askText);
   const [mem, ghSetting, autoApprove, profile, learning] = await Promise.all([
     getSetting<any>(userId, "memory:owner", null),
     getSetting<any>(userId, "github", null),
@@ -162,10 +175,10 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const facts: string[] = Array.isArray(mem?.facts) ? mem.facts : [];
   const gh = ghSetting;
   // A commit ask, or a code edit ask with an active repo: hold streamed text and commit the change, not show code.
-  const noCommit = /\b(?:no commit|don'?t commit|do not commit|without commit|not commit|just show|only show|show (?:me )?(?:the )?code|paste (?:the )?code|give me (?:the )?code)\b/i.test(userText);
-  const shortApply = userText.trim().length <= 80 && /^(?:yes[,! ]+)?(?:apply|do|ship|commit) (?:it|that|this|the change|the fix|the edit|the patch)(?: now)?[.!]*$/i.test(userText.trim());
-  const wantsRepoEdit = Boolean(gh?.accessToken && bot.repo) && !/\b(?:show|paste|display|print|preview|snippet|example|explain)\b/i.test(userText) && (looksLikeEditAsk(userText) || shortApply);
-  const commitAsk = allow.includes("repo_write_file") && !noCommit && (looksLikeCommitAsk(userText) || wantsRepoEdit);
+  const noCommit = /\b(?:no commit|don'?t commit|do not commit|without commit|not commit|just show|only show|show (?:me )?(?:the )?code|paste (?:the )?code|give me (?:the )?code)\b/i.test(askText);
+  const shortApply = askText.length <= 80 && /^(?:yes[,! ]+)?(?:apply|do|ship|commit|fix) (?:it|that|this|the change|the fix|the edit|the patch)(?: now)?[.!]*$/i.test(askText.replace(/([a-z])\1{2,}/gi, "$1"));
+  const wantsRepoEdit = Boolean(gh?.accessToken && bot.repo) && !/\b(?:show|paste|display|print|preview|snippet|example|explain)\b/i.test(askText) && (looksLikeEditAsk(askText) || shortApply);
+  const commitAsk = allow.includes("repo_write_file") && !noCommit && (looksLikeCommitAsk(askText) || wantsRepoEdit);
   const aiName = profile.aiName || bot.name;
   const nameLine =
     `Your name is ${aiName}. Stay in character as Chromed, but this is your name for the team.` +
@@ -234,7 +247,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const chosenModel: ModelKey = opts.modelOverride || bot.model || "auto";
   // Auto model: a repo edit or commit ask needs a strong model, even when the prompt is short.
   const autoPick = pickSmartModel(userText);
-  const hardAsk = Boolean(gh?.accessToken && bot.repo) && (commitAsk || looksLikeEditAsk(userText));
+  const hardAsk = Boolean(gh?.accessToken && bot.repo) && (commitAsk || looksLikeEditAsk(askText));
   const modelKey: ModelKey = chosenModel === "auto" ? (hardAsk && (autoPick === "speedster" || autoPick === "creative" || autoPick === "efficient") ? "genius" : autoPick) : chosenModel;
   const steps: RunResult["steps"] = [];
   const images: string[] = [];
@@ -250,7 +263,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   let failClaimRetried = false;
   let actionNudges = 0;
   // Hold streamed text on prompts that often trigger a refusal.
-  let textHeld = Boolean(emit) && (REFUSAL_HINT_RE.test(userText) || commitAsk || imageAsk);
+  let textHeld = Boolean(emit) && (REFUSAL_HINT_RE.test(askText) || commitAsk || imageAsk);
   let heldText = "";
   let streamedText = "";
   let roundText = "";
@@ -376,9 +389,10 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   };
 
   let stepBudget = maxSteps;
+  let extraSteps = 0;
   let cloneForced = false;
-  const cloneUrl = usedLearned ? null : cloneUrlFrom(userText);
-  const findUrl = usedLearned ? null : siteRepoUrlFrom(userText);
+  const cloneUrl = usedLearned ? null : cloneUrlFrom(askText);
+  const findUrl = usedLearned ? null : siteRepoUrlFrom(askText);
   let repoPrefetched = "";
   // Website repo lookup first, so the model answers from real evidence.
   if (findUrl && allow.includes("find_site_repo")) {
@@ -396,10 +410,21 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     messages.push({ role: "user", content: imageNudge(imagePrefetched) });
   }
   const startedAt = Date.now();
-  const budgetMs = opts.budgetMs ?? eff.budgetMs;
+  let budgetMs = opts.budgetMs ?? eff.budgetMs;
   const timeLeft = () => budgetMs - (Date.now() - startedAt);
   try {
     for (let i = 0; !usedLearned && i <= stepBudget; i++) {
+      // An edit ask that read its files but has not written yet gets extra steps and time,
+      // so the turn finishes the edit instead of stopping after the read.
+      const wroteYet = steps.some((s) => SIDE_EFFECT_TOOL_RE.test(s.tool));
+      if (commitAsk && !wroteYet && readFiles.length > 0) {
+        if (i >= stepBudget && extraSteps < 8) {
+          stepBudget += 2;
+          extraSteps += 2;
+        }
+        const want = Math.min(278000, Date.now() - startedAt + 60000);
+        if (want > budgetMs) budgetMs = want;
+      }
       if (timeLeft() < 5000) break;
       // On the last step or near the time limit, stop offering tools so the model has to answer in text.
       const lastTry = i >= stepBudget || timeLeft() < 15000;
@@ -495,25 +520,30 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
           messages.push({ role: "user", content: SEARCH_FAIL_NUDGE });
           continue;
         }
-        // The model only narrated an action (or claimed it was done) without calling a tool.
-        // Send the text, nudge it back to tool calling and keep the loop going (max 2 nudges).
+        // The model only narrated an action (or claimed it was done), or read repo files for an edit ask
+        // and stopped with words, without calling a tool. Push it back to tool calling and keep going.
         const noWriteYet = !steps.some((s) => SIDE_EFFECT_TOOL_RE.test(s.tool));
         const promised = looksLikeActionPromise(cleaned);
-        const claimed = !promised && noWriteYet && looksLikeEditAsk(userText) && looksLikeClaimDone(cleaned);
+        const claimed = !promised && noWriteYet && looksLikeEditAsk(askText) && looksLikeClaimDone(cleaned);
         // User said commit, but the model pasted code instead of calling repo_write_file.
         const codeDump = commitAsk && noWriteYet && Boolean(pickCodeBlock(r.content || ""));
+        // Edit ask, files were read, then the model stopped with words and no write.
+        const readStall = commitAsk && noWriteYet && readFiles.length > 0;
+        const maxNudges = commitAsk ? 4 : 2;
         // Low on time: skip the nudge and commit the pasted code right away instead of asking the model again.
         const quickCommit = codeDump && timeLeft() < 30000;
-        if (!lastTry && actionNudges < 2 && (promised || claimed || codeDump) && !quickCommit) {
+        if (!lastTry && actionNudges < maxNudges && (promised || claimed || codeDump || readStall) && !quickCommit) {
           actionNudges += 1;
-          if (codeDump) heldText = "";
+          if (codeDump || (readStall && !promised && !claimed)) heldText = "";
           else releaseHeld();
           messages.push({ role: "assistant", content: r.content || "" });
           messages.push({
             role: "user",
             content: codeDump
               ? commitNudge(commitPathFrom(r.content || "", userText, readFiles[readFiles.length - 1]?.path))
-              : actionNudge({ tools: tools.map((t) => t.function.name), editTools: allow.includes("repo_write_file"), claimedDone: claimed }),
+              : readStall && !promised && !claimed
+                ? readStallNudge(readFiles)
+                : actionNudge({ tools: tools.map((t) => t.function.name), editTools: allow.includes("repo_write_file"), claimedDone: claimed }),
           });
           stepBudget += 1;
           continue;
@@ -542,6 +572,12 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         batchResults.push(...out);
       }
       for (const x of batchResults) messages.push({ role: "tool", tool_call_id: x.id, content: x.result });
+      // After a read for an edit ask, tell the model to keep going and write the change.
+      const readThisRound = batch.some((tc) => tc.function?.name === "repo_read_file");
+      const wroteThisRound = batch.some((tc) => tc.function?.name === "repo_write_file");
+      if (commitAsk && readThisRound && !wroteThisRound && !steps.some((s) => SIDE_EFFECT_TOOL_RE.test(s.tool))) {
+        messages.push({ role: "user", content: readStallNudge(readFiles) });
+      }
       // The words from before the tools were only a plan, not the final answer.
       roundText = "";
       lastAssistantText = "";
@@ -550,8 +586,9 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     if (!reply) {
       reply = (steps.length ? "" : streamedText.trim()) || lastAssistantText || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "");
     }
-    // Tools ran but no real reply: ask once more (no tools).
-    if (steps.length && timeLeft() > 4000 && (!reply || looksLikeActionPromise(reply))) {
+    const wroteFinal = steps.some((s) => s.tool === "repo_write_file");
+    // Tools ran but no real reply: ask once more (no tools). Skip it for an edit ask that still needs its write.
+    if (steps.length && timeLeft() > 4000 && (!reply || looksLikeActionPromise(reply)) && !(commitAsk && readFiles.length > 0 && !wroteFinal)) {
       if (reply) messages.push({ role: "assistant", content: reply });
       messages.push({
         role: "user",
@@ -581,21 +618,37 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     if (commitAsk) {
       // The effort budget is a soft target and the route can run up to 300s: give the commit fallback the real time left.
       const hardLeft = Math.max(timeLeft(), 280000 - (Date.now() - startedAt));
+      const beforeCommit = reply;
       reply = await commitReply({ reply, userText, steps, lastRead: readFiles[readFiles.length - 1]?.path, reads: readFiles, repo: bot.repo || "", msLeft: hardLeft, call: runToolCall, prev: [...history].reverse().find((h) => h.role === "assistant")?.content || lastAssistantText || "" });
-      // On an edit/commit ask never dump the file back: if nothing was written, say the real result.
-      if (!reply || looksLikeActionPromise(reply)) reply = fallbackReply(steps);
+      // On an edit/commit ask never dump the file back or stop with plain narration:
+      // if nothing was written, say that plainly so the user can retry.
+      const wrote = steps.some((s) => s.tool === "repo_write_file");
+      if (!reply || looksLikeActionPromise(reply) || (!wrote && readFiles.length > 0 && reply === beforeCommit)) {
+        reply = !wrote && readFiles.length
+          ? `i read ${readFiles[readFiles.length - 1].path} but didn't make the edit. tap retry and i'll try again.`
+          : fallbackReply(steps);
+      }
     } else {
       if (!reply || looksLikeActionPromise(reply)) reply = fileReply(readFiles) || reply;
       if (!reply) reply = (repoPrefetched ? repoReplyFrom(repoPrefetched) : "") || fallbackReply(steps);
     }
   } catch (e: any) {
     error = e?.message || "run failed";
+    const aborted = Boolean(opts.signal?.aborted);
     // Keep whatever real text was already streamed instead of replacing it with an error line.
     const base = (commitAsk ? "" : fileReply(readFiles)) || streamedText.trim() || lastAssistantText || heldText.trim() || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "");
-    reply =
-      base && steps.length && !readFiles.length
+    const wroteAny = steps.some((s) => s.tool === "repo_write_file");
+    const readPath = readFiles[readFiles.length - 1]?.path || "";
+    if (aborted) {
+      reply = base || "stopped.";
+    } else if (commitAsk && !wroteAny && readPath) {
+      // Never show the short words from before the read as the final answer: say plainly that the edit did not finish.
+      reply = `i read ${readPath} but the edit did not finish — ${String(error).slice(0, 160)}. tap retry and i'll try the edit again.`;
+    } else {
+      reply = base && steps.length && !readFiles.length
         ? `${base}\n\n(tools ran; final reply failed: ${String(error).slice(0, 160)})`
         : base || `it broke — ${error}`;
+    }
   }
 
   if (opts.save !== false) {

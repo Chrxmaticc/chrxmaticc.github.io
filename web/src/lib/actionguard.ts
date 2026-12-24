@@ -45,9 +45,14 @@ const CHANGE_WORD_RE =
 const CHANGE_TARGET_RE =
   /\b(?:flame|pill|button|btn|sidebar|menu|page|site|website|css|theme|palette|text|colour|color|icon|card|layout|header|footer|panel|modal|badge|input|toggle|switch|animation|effect|glow|shadow|border|font|spacing|logo|avatar|chat|bubble|banner|tab|dashboard|component|style|code|file|repo|readme|function|route|api|bot|webhook|landing|nav|navbar)\b/i;
 
+/** Squash stretched letters ("fixxx thissss" -> "fix this") so excited typing still matches. */
+function unsquash(text: string): string {
+  return String(text || "").replace(/([a-z])\1{2,}/gi, "$1");
+}
+
 /** A plain edit order: starts with an edit verb and points at a look/code change or a UI/code thing. */
 export function looksLikePlainEditAsk(text: string): boolean {
-  const t = String(text || "").trim();
+  const t = unsquash(text).trim();
   if (!t || t.length > 1200) return false;
   if (!EDIT_OPENER_RE.test(t)) return false;
   if (NON_EDIT_OBJECT_RE.test(t)) return false;
@@ -56,7 +61,7 @@ export function looksLikePlainEditAsk(text: string): boolean {
 
 /** True when the user asked for a file or code change. */
 export function looksLikeEditAsk(text: string): boolean {
-  const t = String(text || "").trim();
+  const t = unsquash(text).trim();
   if (!t || t.length > 1200) return false;
   if (NON_EDIT_OBJECT_RE.test(t)) return false;
   return EDIT_ASK_RE.test(t) || looksLikePlainEditAsk(t);
