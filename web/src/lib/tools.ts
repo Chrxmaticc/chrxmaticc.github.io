@@ -347,31 +347,55 @@ const TOOLS: Tool[] = [
         content,
         message: String(args.message || `chore: update ${args.path} via chromed`),
       };
-      if (!ctx.autoApprove?.repo) {
+      // Read the old file in full first: needed for the safety check, the pre-commit diff and one-click revert.
+      let existing: { content: string } | null = null;
+      try {
+        existing = await ghApi.readFileRaw(repo, payload.path, payload.branch, token.accessToken);
+      } catch (e: any) {
+        const msg = String(e?.message || "");
+        if (/\b404\b|not found|not a file/i.test(msg)) existing = null;
+        else return { error: `could not read ${payload.path} before editing it: ${msg || "read failed"}` };
+      }
+      const before = existing ? existing.content : "";
+      let review = "";
+      if (existing) {
+        if (before === payload.content) {
+          return { error: `no change: the new content for ${payload.path} is identical to the current file, so nothing was committed. Change something first.` };
+        }
+        // Refuse placeholders, cut-off rewrites and tiny stubs. Big deletions wait for the user to check the diff.
+        const risk = ghApi.checkWriteSafety(payload.path, before, payload.content);
+        if (risk.block) return { error: risk.block };
+        review = risk.review || "";
+      }
+      const df = lineDiff(before, payload.content, 30);
+      const preview = { added: df.added, removed: df.removed, more: df.more, diff: df.diff, existed: Boolean(existing), review: Boolean(review) };
+      if (!ctx.autoApprove?.repo || review) {
         const pending = await insert(col(ctx.userId, "approvals"), {
           kind: "repo_write",
           botId: ctx.botId,
           bot: ctx.botName,
           status: "pending",
-          payload,
+          payload: { ...payload, preview },
         });
-        await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "approval", text: `commit to ${repo}/${payload.path} is waiting for your OK` });
-        return { status: "pending_approval", id: pending.id, note: "Tell the user the repo change is waiting for their OK in the Approvals list." };
+        await insert(col(ctx.userId, "activity"), {
+          bot: ctx.botName,
+          kind: "approval",
+          text: review ? `big change to ${repo}/${payload.path} is waiting for your OK (${review})` : `commit to ${repo}/${payload.path} is waiting for your OK`,
+        });
+        return {
+          status: "pending_approval",
+          id: pending.id,
+          review: Boolean(review),
+          added: df.added,
+          removed: df.removed,
+          diff: df.diff,
+          note: review
+            ? `This change removes a lot of the file (${review}), so it waits for the user's OK in the Approvals list with the diff. Tell the user to check the diff in Approvals before it commits. Do not say it is committed.`
+            : "Tell the user the repo change is waiting for their OK in the Approvals list.",
+        };
       }
       try {
-        // Read the old file in full first: needed for the line diff in chat and for one-click revert.
-        let existing: { content: string } | null = null;
-        try {
-          existing = await ghApi.readFileRaw(repo, payload.path, payload.branch, token.accessToken);
-        } catch {
-          existing = null;
-        }
-        const before = existing ? existing.content : "";
-        if (existing && before === payload.content) {
-          return { error: `no change: the new content for ${payload.path} is identical to the current file, so nothing was committed. Change something first.` };
-        }
         const r = await ghApi.writeFile(repo, payload.path, payload.content, payload.message, payload.branch, token.accessToken);
-        const df = lineDiff(before, payload.content, 30);
         const meta = { ...r, repo: String(repo), branch: payload.branch, path: payload.path, existed: Boolean(existing), before, reverted: false };
         const act: any = await insert(col(ctx.userId, "activity"), { bot: ctx.botName, kind: "repo", text: `committed ${args.path} to ${repo} (auto-approved)`, meta });
         return {

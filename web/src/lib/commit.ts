@@ -85,7 +85,10 @@ export function writeResultReply(result: string): string {
   const s = String(result || "");
   try {
     const d = JSON.parse(s);
-    if (d?.status === "pending_approval") return "the commit is waiting for your OK in the Approvals list — approve it and it goes through. (turn on repo auto-approve in Settings to skip this step.)";
+    if (d?.status === "pending_approval") {
+      if (d?.review) return "this change removes a lot of the file, so it is waiting for your OK in the Approvals list with the diff — check the diff there before it commits.";
+      return "the commit is waiting for your OK in the Approvals list — approve it and it goes through. (turn on repo auto-approve in Settings to skip this step.)";
+    }
     if (d?.error) return errorLine(String(d.error));
     if (d?.commit || d?.url) return `committed${d.path ? ` ${d.path}` : ""}${d.url ? `: ${d.url}` : d.commit ? ` (${d.commit})` : ""}`;
   } catch {}
@@ -185,7 +188,7 @@ export async function commitReply(o: {
     .sort((a, b) => b.code.length - a.code.length)
     .slice(0, 6);
   if (!blks.length) return o.reply;
-  if (o.msLeft < 1500) return "i ran out of time before the commit finished. ask me to commit again.";
+  if (o.msLeft < 1500) return "i ran out of time before the commit finished, so the file is unchanged. tap retry and i will try the commit again.";
   const repo = repoFromText(o.userText) || repoFromSteps(o.steps) || o.repo;
   if (!repo) return "which repo should i commit to? give me owner/name and the file path, then say commit.";
   const prose = String(src || "").replace(/```[\s\S]*?```/g, " ");

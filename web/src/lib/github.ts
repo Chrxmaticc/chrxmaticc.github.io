@@ -238,25 +238,81 @@ export async function deleteFile(repo: string, pathname: string, message: string
   }
 }
 
+/** Safety checks for a full-file write of an existing file. block = refuse and tell the model why; review = hold in Approvals (with a diff) even when repo auto-approve is on. */
+export function checkWriteSafety(pathname: string, beforeRaw: string, afterRaw: string, oldSizeHint = 0): { block?: string; review?: string } {
+  const before = String(beforeRaw || "");
+  const after = String(afterRaw || "");
+  const t = after.trim();
+  const oldSize = before.length || oldSizeHint;
+  if (!oldSize) return {}; // new file
+  const refuse = (why: string) => ({
+    block: `refused: the new content for ${pathname} is ${t.length} chars, but the current file is ${oldSize} chars (${why}). Nothing was committed. Read the file with repo_read_file again, then send the FULL new file content, or use find + replace for a small edit.`,
+  });
+  if (!t) return refuse("the new content is empty");
+  if (/^(?:i ran out of time|commit failed|it broke|the commit is waiting|no change:|refused:)/i.test(t)) return refuse("it looks like an error message, not file content");
+  // Placeholder words at the top of a short replacement.
+  const head = t.replace(/^(?:\/\*+|\/\/+|#+|<!--+|-{2,})\s*/, "");
+  if (t.length < 400 && /^(?:placeholder|todo|tbd|coming soon|wip|add (?:the )?(?:code|content)|your code here|file content|content here|same as before|unchanged)\b/i.test(head)) {
+    return refuse("it looks like a placeholder");
+  }
+  // A placeholder line like "... rest of the file" or "// existing code unchanged".
+  const phLine = /^\s*(?:\/\/+|\/\*+|\*+|#+|<!--|--)?\s*(?:\.\.\.|…|\[\.\.\.\]|\(\.\.\.\)|todo\b|tbd\b|placeholder\b|coming soon\b|wip\b|rest of (?:the )?(?:file|code|content|markup|document)|unchanged\b|omitted\b|existing (?:code|content|styles?|rules?)\b|same as before\b|fill (?:this )?in\b|add (?:the )?(?:rest|content|code)\b)/i;
+  const afterLines = t.split(/\r?\n/);
+  if (afterLines.some((l) => phLine.test(l)) && (afterLines.length <= 10 || t.length < oldSize * 0.6)) return refuse("it has a placeholder line");
+  // The replacement no longer looks like the same kind of file.
+  const ext = (pathname.split(".").pop() || "").toLowerCase();
+  if (before.length > 20) {
+    if (/^(?:css|scss|sass|less)$/.test(ext) && before.includes("{") && (!after.includes("{") || !after.includes("}"))) return refuse("it lost the css rules");
+    if (ext === "json") {
+      let okBefore = false;
+      try { JSON.parse(before); okBefore = true; } catch {}
+      if (okBefore) { try { JSON.parse(after); } catch { return refuse("it is not valid json"); } }
+    }
+    if (/^(?:html?|tsx|jsx|vue|svelte)$/.test(ext) && before.includes("<") && !after.includes("<")) return refuse("it lost its markup");
+    if (/^(?:tsx?|jsx?|mjs|cjs)$/.test(ext) && /[;{}()=]/.test(before) && !/[;{}()=]|=>|\b(?:import|export|function|const|let|var|class|return)\b/.test(after)) {
+      return refuse("it does not look like code");
+    }
+  }
+  // A cut-off rewrite or a tiny stub next to a real file.
+  if (oldSize >= 400 && t.length < oldSize * 0.15) return refuse("it is much shorter than the old file");
+  if (oldSize >= 1500 && t.length < oldSize * 0.25) return refuse("it is much shorter than the old file");
+  // A big deletion is allowed, but it waits for the user to check the diff first.
+  const beforeNonEmpty = before.split(/\r?\n/).filter((l) => l.trim()).length;
+  const afterNonEmpty = afterLines.filter((l) => l.trim()).length;
+  if (oldSize >= 500 && t.length < oldSize * 0.6) return { review: `it removes about ${Math.round((1 - t.length / oldSize) * 100)}% of the file` };
+  if (beforeNonEmpty >= 30 && beforeNonEmpty - afterNonEmpty >= 15 && beforeNonEmpty - afterNonEmpty > afterNonEmpty) {
+    return { review: `it removes ${beforeNonEmpty - afterNonEmpty} lines` };
+  }
+  return {};
+}
+
 export async function writeFile(repo: string, pathname: string, content: string, message: string, branch: string, token: string, force = false) {
   const { owner, repo: name } = parseRepo(repo);
   const p = `/repos/${owner}/${name}/contents/${encodeURIComponent(pathname).replace(/%2F/g, "/")}`;
   let sha: string | undefined;
   let oldSize = 0;
+  let oldText = "";
+  let existed = false;
   try {
     const cur = await gh<any>(`${p}${branch ? `?ref=${encodeURIComponent(branch)}` : ""}`, token);
-    if (cur?.sha) sha = cur.sha;
+    if (cur?.sha) {
+      sha = cur.sha;
+      existed = true;
+    }
     if (typeof cur?.size === "number") oldSize = cur.size;
-  } catch {
-    // new file
+    if (typeof cur?.content === "string" && cur.content && cur.encoding !== "none") {
+      oldText = Buffer.from(cur.content, cur.encoding === "base64" ? "base64" : "utf8").toString("utf8");
+    }
+  } catch (e: any) {
+    // Only a missing file means "new file". A failed read must not skip the safety checks.
+    if (!(e instanceof GhError && e.status === 404)) {
+      throw new Error(await explainWriteError(owner, name, pathname, branch, token, e));
+    }
   }
-  // Refuse a placeholder or tiny stub that would wipe an existing file (a revert skips this). Always write the full new content.
-  const t = String(content || "").trim();
-  const placeholder = t.length < 160 && /^(?:\/\*|\/\/|#|<!--)?\s*(?:placeholder|todo|tbd|coming soon|wip)\b/i.test(t);
-  const wiped = oldSize > 1000 && t.length < oldSize * 0.12;
-  if (!force && (wiped || (placeholder && oldSize > 300))) {
-    const hint = placeholder ? " (it looks like a placeholder)" : " (it is a tiny stub next to the old file)";
-    throw new Error(`refused: the new content for ${pathname} is ${t.length} chars, but the current file is ${oldSize} chars${hint}. Read the file with repo_read_file first, then send the full new file content, or use find + replace for a small edit.`);
+  // Refuse a placeholder, cut-off rewrite or tiny stub that would wipe an existing file (a revert skips this).
+  if (!force && existed) {
+    const risk = checkWriteSafety(pathname, oldText, content, oldSize);
+    if (risk.block) throw new Error(risk.block);
   }
   let r: any;
   try {

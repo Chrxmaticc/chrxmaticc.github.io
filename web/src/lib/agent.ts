@@ -502,7 +502,9 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         const claimed = !promised && noWriteYet && looksLikeEditAsk(userText) && looksLikeClaimDone(cleaned);
         // User said commit, but the model pasted code instead of calling repo_write_file.
         const codeDump = commitAsk && noWriteYet && Boolean(pickCodeBlock(r.content || ""));
-        if (!lastTry && actionNudges < 2 && (promised || claimed || codeDump)) {
+        // Low on time: skip the nudge and commit the pasted code right away instead of asking the model again.
+        const quickCommit = codeDump && timeLeft() < 30000;
+        if (!lastTry && actionNudges < 2 && (promised || claimed || codeDump) && !quickCommit) {
           actionNudges += 1;
           if (codeDump) heldText = "";
           else releaseHeld();
@@ -577,7 +579,9 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     if (imageAsk && imagePrefetched) reply = fixImageReply(reply, imagePrefetched, looksLikeRefusal(reply), looksLikeActionPromise(reply));
     // User said commit, but the reply is pasted code (or a write failed): report the real result and commit the code.
     if (commitAsk) {
-      reply = await commitReply({ reply, userText, steps, lastRead: readFiles[readFiles.length - 1]?.path, reads: readFiles, repo: bot.repo || "", msLeft: timeLeft(), call: runToolCall, prev: [...history].reverse().find((h) => h.role === "assistant")?.content || lastAssistantText || "" });
+      // The effort budget is a soft target and the route can run up to 300s: give the commit fallback the real time left.
+      const hardLeft = Math.max(timeLeft(), 280000 - (Date.now() - startedAt));
+      reply = await commitReply({ reply, userText, steps, lastRead: readFiles[readFiles.length - 1]?.path, reads: readFiles, repo: bot.repo || "", msLeft: hardLeft, call: runToolCall, prev: [...history].reverse().find((h) => h.role === "assistant")?.content || lastAssistantText || "" });
       // On an edit/commit ask never dump the file back: if nothing was written, say the real result.
       if (!reply || looksLikeActionPromise(reply)) reply = fallbackReply(steps);
     } else {

@@ -257,7 +257,23 @@ export function ApprovalsPanel({ onChanged, onSettings }: { onChanged: () => voi
                   {a.kind === "repo_write" && (
                     <>
                       <small>branch: {p.branch || "default"} · message: {p.message}</small>
-                      <pre>{String(p.content || "").slice(0, 3000)}</pre>
+                      {p.preview?.review && (
+                        <small className="err">big rewrite — removes a lot of the file, check the diff below</small>
+                      )}
+                      {Array.isArray(p.preview?.diff) && p.preview.diff.length > 0 ? (
+                        <>
+                          <pre className="diff-view">
+                            {p.preview.diff.map((d: any, i: number) => (
+                              <span key={i} className={`dl ${d.t === "+" ? "add" : d.t === "-" ? "del" : "ctx"}`}>
+                                {d.t === " " ? "  " : d.t + " "}{d.n}{"\n"}
+                              </span>
+                            ))}
+                          </pre>
+                          {p.preview.more ? <small>… {p.preview.more} more changed lines</small> : null}
+                        </>
+                      ) : (
+                        <pre>{String(p.content || "").slice(0, 3000)}</pre>
+                      )}
                     </>
                   )}
                   {a.kind === "repo_issue" && <pre>{p.body}</pre>}
