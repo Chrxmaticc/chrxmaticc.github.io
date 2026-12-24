@@ -1,0 +1,22 @@
+name: chromed-patch
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: apply
+        run: |
+          set -euo pipefail
+          cat .github/chromed-patch/p0 .github/chromed-patch/p1 .github/chromed-patch/p2 > /tmp/p.patch.gz
+          gunzip -c /tmp/p.patch.gz > /tmp/p.patch
+          echo "98ec06fb19b8b95fb9c160409e365a3e  /tmp/p.patch" | md5sum -c -
+          git apply --verbose /tmp/p.patch
+          git config user.name "Chrxmaticc"
+          git config user.email "chrxmaticc@users.noreply.github.com"
+          git add web/src/lib/github.ts web/src/lib/tools.ts web/src/lib/agent.ts web/src/lib/commit.ts web/src/app/app/admin-panels.tsx
+          git commit -m "make repo edits safer: refuse placeholder and cut-off overwrites, hold big deletions for approval with a diff, and give commits real time before the timeout"
+          git push
