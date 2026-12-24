@@ -46,6 +46,7 @@ export function useSavedChats(opts: {
   const { enabled, messages, busy, botId, botName, onOpen } = opts;
   const [chats, setChats] = useState<SavedChatMeta[]>([]);
   const [chatId, setChatId] = useState("");
+  const [ready, setReady] = useState(false);
   const chatIdRef = useRef("");
   const lastSavedRef = useRef("");
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,14 +71,25 @@ export function useSavedChats(opts: {
   }, []);
 
   const open = useCallback(
-    async (id: string) => {
+    async (id: string): Promise<boolean> => {
       try {
         const d = await api(`/api/chats?id=${encodeURIComponent(id)}`);
         const loaded: ChatMsg[] = Array.isArray(d.messages) ? d.messages : [];
         setActive(id);
         lastSavedRef.current = JSON.stringify(loaded.filter((m) => !m.pending));
         onOpenRef.current(loaded);
-      } catch {}
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [setActive]
+  );
+
+  /** Point the saver at a chat made on the server (a finished background turn). */
+  const adopt = useCallback(
+    (id: string) => {
+      if (id) setActive(id);
     },
     [setActive]
   );
@@ -114,6 +126,7 @@ export function useSavedChats(opts: {
     (async () => {
       const list = await refresh();
       if (list[0]) await open(list[0].id);
+      setReady(true);
     })();
   }, [enabled, refresh, open]);
 
@@ -141,7 +154,7 @@ export function useSavedChats(opts: {
     };
   }, [enabled, busy, messages, botId, botName, refresh, setActive]);
 
-  return { chats, chatId, open, reset, removeChat, latestForBot, refresh };
+  return { chats, chatId, open, reset, removeChat, latestForBot, refresh, ready, adopt };
 }
 
 export function SavedChats(props: {

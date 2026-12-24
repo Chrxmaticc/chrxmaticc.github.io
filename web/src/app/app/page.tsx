@@ -38,6 +38,50 @@ import { LockScreen } from "./lock-screen";
 import { Palette } from "./palette";
 import { Sidebar } from "./sidebar";
 
+/** A chat turn that runs on the server. Kept in localStorage so the page can rejoin it after a reload. */
+interface ActiveJob {
+  id: string;
+  chatId?: string;
+  botId?: string;
+  botName?: string;
+  display: string;
+  wire: string;
+  files?: string[];
+  startedAt?: number;
+}
+
+const ACTIVE_JOB_KEY = "chromed.activeJob";
+
+function readActiveJob(): ActiveJob | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_JOB_KEY);
+    if (!raw) return null;
+    const j = JSON.parse(raw);
+    if (!j || typeof j.id !== "string" || !j.id) return null;
+    return {
+      id: j.id,
+      chatId: String(j.chatId || ""),
+      botId: String(j.botId || ""),
+      botName: String(j.botName || ""),
+      display: String(j.display || ""),
+      wire: String(j.wire || j.display || ""),
+      files: Array.isArray(j.files) && j.files.length ? j.files : undefined,
+      startedAt: Number(j.startedAt || 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeActiveJob(j: ActiveJob | null) {
+  try {
+    if (j) localStorage.setItem(ACTIVE_JOB_KEY, JSON.stringify(j));
+    else localStorage.removeItem(ACTIVE_JOB_KEY);
+  } catch {}
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 export default function AppPage() {
   const [status, setStatus] = useState<any>(null);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
@@ -75,6 +119,9 @@ export default function AppPage() {
   const chatRef = useRef<HTMLDivElement>(null);
   const chatEnd = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const jobRef = useRef<ActiveJob | null>(null);
+  const stopRef = useRef(false);
+  const resumeRef = useRef(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragDepth = useRef(0);
 
@@ -132,7 +179,15 @@ export default function AppPage() {
   const bot = useMemo(() => bots.find((b) => b.id === activeBot) || bots[0] || null, [bots, activeBot]);
   const enabledBots = useMemo(() => bots.filter((b) => b.enabled !== false), [bots]);
 
+  /** Stop watching the background job from this page (the job itself keeps running on the server). */
+  const dropActiveJob = useCallback(() => {
+    jobRef.current = null;
+    stopRef.current = false;
+    writeActiveJob(null);
+  }, []);
+
   const openSavedMessages = useCallback((list: ChatMsg[]) => {
+    // Keep the active job marker: the page reload resumes it from localStorage.
     abortRef.current?.abort();
     setMessages(list);
     setLastAsk(lastAskFrom(list));
@@ -189,6 +244,11 @@ export default function AppPage() {
   }, [messages, atBottom]);
 
   const stop = useCallback(() => {
+    stopRef.current = true;
+    const active = jobRef.current;
+    if (active) {
+      api("/api/chat/status", { method: "POST", body: JSON.stringify({ id: active.id, action: "stop" }) }).catch(() => {});
+    }
     abortRef.current?.abort();
   }, []);
 
@@ -253,6 +313,7 @@ export default function AppPage() {
 
   function clearChatState() {
     abortRef.current?.abort();
+    dropActiveJob();
     setMessages([]);
     setInput("");
     setAttachments([]);
@@ -276,6 +337,7 @@ export default function AppPage() {
 
   function clearMessages() {
     abortRef.current?.abort();
+    dropActiveJob();
     setMessages([]);
     setLastAsk(null);
     setBusy(false);
@@ -287,6 +349,7 @@ export default function AppPage() {
   async function pickBot(id: string) {
     setActiveBot(id);
     abortRef.current?.abort();
+    dropActiveJob();
     setBusy(false);
     setTab("chat");
     setSideOpen(false);
@@ -335,6 +398,201 @@ export default function AppPage() {
     taRef.current?.focus();
   }
 
+  const runningMsg = (active: ActiveJob): ChatMsg => ({
+    kind: "bot",
+    text: "",
+    pending: true,
+    botName: active.botName || bot?.name,
+    botId: active.botId || bot?.id,
+  });
+
+  /** Replace the pending bubble with the finished reply (or add it when the page was reloaded). */
+  function finishPending(active: ActiveJob, msg: ChatMsg) {
+    if (jobRef.current?.id === active.id) {
+      jobRef.current = null;
+      writeActiveJob(null);
+    }
+    setMessages((m) => {
+      const last = m[m.length - 1];
+      return last && last.pending ? [...m.slice(0, -1), msg] : [...m, msg];
+    });
+  }
+
+  /** Poll a server job until it finishes, then show and save the reply. */
+  async function followJob(active: ActiveJob, opts: { addUser?: boolean; initial?: any } = {}) {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    stopRef.current = false;
+    jobRef.current = active;
+    writeActiveJob(active);
+    setBusy(true);
+    setLastAsk({ display: active.display, wire: active.wire, files: active.files });
+    if (opts.addUser) {
+      setMessages((m) => [...m, { kind: "user", text: active.display, ...(active.files?.length ? { files: active.files } : {}) }, runningMsg(active)]);
+      setAtBottom(true);
+    }
+    const botName = active.botName || bot?.name || "chromed";
+    const botId = active.botId || bot?.id;
+    const showLive = (j: any) => {
+      setMessages((m) => {
+        const last = m[m.length - 1];
+        if (!last || !last.pending) return m;
+        const next: ChatMsg = {
+          ...last,
+          pending: true,
+          botName,
+          botId,
+          text: String(j.text || ""),
+          thinking: String(j.thinking || "") || undefined,
+          steps: Array.isArray(j.steps) && j.steps.length ? j.steps : last.steps,
+          edits: Array.isArray(j.edits) && j.edits.length ? j.edits : last.edits,
+        };
+        return [...m.slice(0, -1), next];
+      });
+    };
+    const endFollow = () => {
+      setBusy(false);
+      if (abortRef.current === controller) abortRef.current = null;
+    };
+    let fails = 0;
+    if (opts.initial) showLive(opts.initial);
+    for (;;) {
+      await sleep(fails ? Math.min(6000, 1200 * (fails + 1)) : 1200);
+      if (controller.signal.aborted) {
+        // The user pressed stop while waiting for the reply.
+        finishPending(active, { kind: "bot", text: "stopped.", botName, botId });
+        endFollow();
+        return;
+      }
+      let j: any = null;
+      try {
+        const d = await api(`/api/chat/status?id=${encodeURIComponent(active.id)}`, { signal: controller.signal });
+        j = d.job;
+        fails = 0;
+      } catch {
+        if (controller.signal.aborted) continue;
+        if (++fails >= 12) {
+          finishPending(active, { kind: "bot", text: "it broke — cannot reach the server to get the reply. tap retry to run it again.", botName, botId, prompt: active.wire, error: true });
+          endFollow();
+          return;
+        }
+        continue;
+      }
+      if (!j) continue;
+      if (j.status === "running") {
+        showLive(j);
+        continue;
+      }
+      const textOut = String(j.reply || j.text || "").trim();
+      const stopped = j.status === "stopped";
+      const failed = j.status === "error" || Boolean(j.error);
+      const doneMsg: ChatMsg = {
+        kind: "bot",
+        text: textOut || (stopped ? "stopped." : failed ? `it broke — ${j.error || "request failed"}` : "the run ended with no reply — tap retry."),
+        botName,
+        botId,
+        prompt: active.wire,
+        model: j.model || undefined,
+        steps: Array.isArray(j.steps) ? j.steps : [],
+        edits: Array.isArray(j.edits) ? j.edits : [],
+        images: Array.isArray(j.images) && j.images.length ? j.images : undefined,
+        thinking: String(j.thinking || "") || undefined,
+        error: failed || undefined,
+      };
+      finishPending(active, doneMsg);
+      if (j.chatId) saved.adopt(String(j.chatId));
+      endFollow();
+      refreshBots();
+      refreshPending();
+      refreshStatus();
+      return;
+    }
+  }
+
+  /** After a reload: find the turn that was running and show its reply. */
+  async function resumeActive(active: ActiveJob) {
+    let job: any = null;
+    try {
+      const d = await api(`/api/chat/status?id=${encodeURIComponent(active.id)}`);
+      job = d.job;
+    } catch {
+      // The server lost the job (restart or store reset). Nothing to show.
+      writeActiveJob(null);
+      return;
+    }
+    if (!job) {
+      writeActiveJob(null);
+      return;
+    }
+    const meta: ActiveJob = {
+      ...active,
+      chatId: String(job.chatId || active.chatId || ""),
+      botId: String(job.botId || active.botId || ""),
+      botName: String(job.botName || active.botName || ""),
+      display: String(job.display || active.display || ""),
+      wire: String(job.wire || active.wire || active.display || ""),
+      files: Array.isArray(job.files) && job.files.length ? job.files : active.files,
+    };
+    if (job.status === "running") {
+      // Open the chat this turn belongs to, then show it as still working.
+      if (meta.chatId) {
+        if (saved.chatId !== meta.chatId) await saved.open(meta.chatId);
+      } else if (saved.chatId) {
+        saved.reset();
+        setMessages([]);
+        setLastAsk(null);
+      }
+      await followJob(meta, { addUser: true, initial: job });
+      return;
+    }
+    // Finished while the page was closed: the server already saved the turn to its chat.
+    writeActiveJob(null);
+    jobRef.current = null;
+    const opened = meta.chatId ? await saved.open(meta.chatId) : false;
+    if (!opened) {
+      if (!meta.chatId && saved.chatId) {
+        saved.reset();
+        setMessages([]);
+        setLastAsk(null);
+      }
+      const stopped = job.status === "stopped";
+      const failed = job.status === "error" || Boolean(job.error);
+      const textOut = String(job.reply || job.text || "").trim();
+      const botName = meta.botName || bot?.name || "chromed";
+      const doneMsg: ChatMsg = {
+        kind: "bot",
+        text: textOut || (stopped ? "stopped." : failed ? `it broke — ${job.error || "request failed"}` : "the run ended with no reply — tap retry."),
+        botName,
+        botId: meta.botId || bot?.id,
+        prompt: meta.wire,
+        model: job.model || undefined,
+        steps: Array.isArray(job.steps) ? job.steps : [],
+        edits: Array.isArray(job.edits) ? job.edits : [],
+        images: Array.isArray(job.images) && job.images.length ? job.images : undefined,
+        thinking: String(job.thinking || "") || undefined,
+        error: failed || undefined,
+      };
+      setMessages((cur) => {
+        const last = cur[cur.length - 1];
+        if (last && last.kind === "bot" && last.text === doneMsg.text) return cur;
+        return [...cur, { kind: "user", text: meta.display, ...(meta.files?.length ? { files: meta.files } : {}) }, doneMsg];
+      });
+      if (meta.chatId) saved.adopt(meta.chatId);
+      saved.refresh();
+    }
+    refreshBots();
+    refreshPending();
+  }
+
+  // First load after login: rejoin a chat turn that was running when the page closed.
+  useEffect(() => {
+    if (!saved.ready || resumeRef.current) return;
+    resumeRef.current = true;
+    const active = readActiveJob();
+    if (active) void resumeActive(active);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved.ready]);
+
   async function ask(opts: { display: string; wire: string; files?: string[]; addUser?: boolean; replaceLast?: boolean; strategy?: Strategy }) {
     const strat = opts.strategy || strategy;
     if (busy) return;
@@ -365,9 +623,29 @@ export default function AppPage() {
     setAtBottom(true);
     const controller = new AbortController();
     abortRef.current = controller;
+    stopRef.current = false;
+    jobRef.current = null;
+    writeActiveJob(null);
+    let dropped: ActiveJob | null = null;
+    let doneChatId = "";
+    let started = false;
     try {
       if (strat === "single") {
         if (!bot) throw new Error("no bot selected");
+        // Mark the turn as active before sending, so a reload right away still finds its reply.
+        const clientJobId = "job" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        const pendingJob: ActiveJob = {
+          id: clientJobId,
+          chatId: saved.chatId || "",
+          botId: bot.id,
+          botName: bot.name,
+          display: opts.display,
+          wire: opts.wire,
+          files: opts.files,
+          startedAt: Date.now(),
+        };
+        jobRef.current = pendingJob;
+        writeActiveJob(pendingJob);
         const res = await fetch("/api/chat", {
           method: "POST",
           signal: controller.signal,
@@ -375,6 +653,10 @@ export default function AppPage() {
           body: JSON.stringify({
             botId: bot.id,
             prompt: opts.wire,
+            display: opts.display,
+            jobId: clientJobId,
+            ...(opts.files?.length ? { files: opts.files } : {}),
+            ...(saved.chatId ? { chatId: saved.chatId } : {}),
             stream: true,
             history: (opts.addUser === false ? messages.filter((m) => !m.pending && (m.kind === "user" || m.kind === "bot") && m.text).slice(0, -2) : messages.filter((m) => !m.pending && (m.kind === "user" || m.kind === "bot") && m.text)).slice(-16).map((m) => ({ kind: m.kind, text: m.text.slice(0, 6000) })),
             ...(modeOverride ? { mode: modeOverride } : {}),
@@ -387,6 +669,7 @@ export default function AppPage() {
           throw new Error(d.error || `http ${res.status}`);
         }
         if (!res.body) throw new Error("no stream from server");
+        started = true;
         // Read server-sent events: live thinking, live text, live tool calls.
         const reader = res.body.getReader();
         const dec = new TextDecoder();
@@ -403,7 +686,24 @@ export default function AppPage() {
             return [...m.slice(0, -1), fn(last)];
           });
         const handleEv = (ev: any) => {
-          if (ev.type === "thinking") {
+          if (ev.type === "job") {
+            // The turn is a server job now: it keeps running if this page closes.
+            const id = String(ev.id || "");
+            if (id) {
+              const active: ActiveJob = {
+                id,
+                chatId: String(ev.chatId || saved.chatId || ""),
+                botId: bot.id,
+                botName: bot.name,
+                display: opts.display,
+                wire: opts.wire,
+                files: opts.files,
+                startedAt: Date.now(),
+              };
+              jobRef.current = active;
+              writeActiveJob(active);
+            }
+          } else if (ev.type === "thinking") {
             const d = String(ev.delta || "");
             if (!d) return;
             think += d;
@@ -433,9 +733,10 @@ export default function AppPage() {
               patch((m) => ({ ...m, edits: [...edits] }));
             }
           } else if (ev.type === "done") {
+            doneChatId = String(ev.chatId || "");
             finalMsg = {
               kind: "bot",
-              text: String(ev.reply || acc || ""),
+              text: String(ev.reply || acc || (ev.stopped ? "stopped." : "")),
               botName: ev.bot?.name || bot.name,
               botId: ev.bot?.id || bot.id,
               prompt: opts.wire,
@@ -444,6 +745,7 @@ export default function AppPage() {
               edits: Array.isArray(ev.edits) ? ev.edits : edits,
               images: ev.images,
               thinking: String(ev.thinking || think || "") || undefined,
+              error: Boolean(ev.error) && !ev.stopped ? true : undefined,
             };
           } else if (ev.type === "error") {
             throw new Error(String(ev.message || "chat failed"));
@@ -478,26 +780,36 @@ export default function AppPage() {
             handleEv(JSON.parse(tail.slice(5).trim()));
           } catch {}
         }
-        if (!finalMsg) {
-          if (acc.trim() || steps.length) {
-            finalMsg = {
-              kind: "bot",
-              text: acc.trim()
-                ? `${acc.trim()}\n\n*(stream ended early — hit retry to finish)*`
-                : "the stream ended early — hit retry to try again.",
-              botName: bot.name,
-              botId: bot.id,
-              prompt: opts.wire,
-              steps,
-              thinking: think || undefined,
-              error: !acc.trim(),
-            };
-          } else {
-            throw new Error("the stream ended early — try again");
+        if (!finalMsg && jobRef.current) {
+          // The stream dropped while the job is still running on the server: follow the job instead of failing.
+          dropped = jobRef.current;
+        } else {
+          if (!finalMsg) {
+            if (acc.trim() || steps.length) {
+              finalMsg = {
+                kind: "bot",
+                text: acc.trim()
+                  ? `${acc.trim()}\n\n*(stream ended early — hit retry to finish)*`
+                  : "the stream ended early — hit retry to try again.",
+                botName: bot.name,
+                botId: bot.id,
+                prompt: opts.wire,
+                steps,
+                thinking: think || undefined,
+                error: !acc.trim(),
+              };
+            } else {
+              throw new Error("the stream ended early — try again");
+            }
           }
+          const doneMsg = finalMsg;
+          setMessages((m) => [...m.slice(0, -1), doneMsg]);
+          if (jobRef.current) {
+            jobRef.current = null;
+            writeActiveJob(null);
+          }
+          if (doneChatId) saved.adopt(doneChatId);
         }
-        const doneMsg = finalMsg;
-        setMessages((m) => [...m.slice(0, -1), doneMsg]);
       } else {
         const r = await api("/api/team/run", { method: "POST", signal: controller.signal, body: JSON.stringify({ prompt: opts.wire, strategy: strat === "team" ? "team" : "parallel" }) });
         if (strat === "team") {
@@ -513,15 +825,30 @@ export default function AppPage() {
       refreshStatus();
     } catch (err: any) {
       const aborted = err?.name === "AbortError" || /abort/i.test(String(err?.message || ""));
+      const active = jobRef.current;
       if (aborted) {
-        setMessages((m) => [...m.slice(0, -1), { kind: strat === "single" ? "bot" : "team", text: "stopped.", botName: bot?.name }]);
+        if (stopRef.current) {
+          // The user pressed stop: the server job was stopped too.
+          jobRef.current = null;
+          writeActiveJob(null);
+          setMessages((m) => [...m.slice(0, -1), { kind: strat === "single" ? "bot" : "team", text: "stopped.", botName: bot?.name }]);
+        }
+        // Otherwise the page switched chats or cleared: the turn keeps running on the server.
+      } else if (active && started && strat === "single") {
+        // The connection dropped (tab hidden, phone locked, network blip). The job keeps running on the server.
+        dropped = active;
       } else {
+        if (active) {
+          jobRef.current = null;
+          writeActiveJob(null);
+        }
         setMessages((m) => [...m.slice(0, -1), { kind: "bot", text: `it broke — ${err?.message || "request failed"}`, botName: bot?.name, error: true }]);
       }
     } finally {
-      setBusy(false);
       abortRef.current = null;
+      if (!dropped) setBusy(false);
     }
+    if (dropped) void followJob(dropped);
   }
 
   function regenerate() {
