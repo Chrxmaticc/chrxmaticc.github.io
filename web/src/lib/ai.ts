@@ -724,37 +724,83 @@ export interface ChatOptions {
   signal?: AbortSignal;
   /** Total time budget for one model call (covers the whole streamed response). */
   timeoutMs?: number;
+  /** Extra retry rounds with other models after every model fails or times out (default 1, max 2). */
+  retries?: number;
+  /** Time budget for each retry round, in ms (default 20000). */
+  retryMs?: number;
+}
+
+/** True when a failed model call hit its time limit (not a user stop). */
+export function isTimeoutError(e: unknown): boolean {
+  const err = e as { name?: string; message?: string; cause?: { name?: string; code?: string } } | null;
+  if (!err) return false;
+  if (err.name === "TimeoutError" || err.name === "AbortError") return true;
+  const msg = `${err.message || ""} ${err.cause?.name || ""} ${err.cause?.code || ""}`;
+  return /timed? ?out|aborted due to timeout|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT/i.test(msg);
+}
+
+/** User-readable reason why every model failed, with model names and wait times. */
+function modelErrorText(d: { errors: string[]; timedOut: number; models: number; rounds: number; totalMs: number }): string {
+  if (!d.models) return "no model answered: none of the providers are configured or reachable right now. tap retry or pick another model.";
+  const secs = Math.max(1, Math.round(d.totalMs / 1000));
+  const tries = `${d.rounds} ${d.rounds === 1 ? "try" : "tries"}`;
+  const allTimedOut = d.timedOut > 0 && d.timedOut === d.errors.length;
+  const head = allTimedOut
+    ? `every model timed out (${d.models} ${d.models === 1 ? "model" : "models"}, ${tries}, ${secs}s)`
+    : `every model failed (${d.errors.length - d.timedOut} ${d.errors.length - d.timedOut === 1 ? "error" : "errors"}, ${d.timedOut} timed out, ${tries}, ${secs}s)`;
+  const detail = [...new Set(d.errors)].slice(0, 3).join("; ");
+  return `${head}${detail ? ` — ${detail}` : ""}. tap retry or pick another model.`;
 }
 
 export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOptions = {}): Promise<ChatResult> {
+  const callStarted = Date.now();
   const temperature = opts.temperature ?? 0.75;
   const maxTokens = opts.maxTokens ?? 1400;
   const chain = CHAINS[modelKey] || CHAINS.auto;
   const kilo = await kiloEndpoints();
-  const errors: string[] = [];
-  const tried = new Set<string>();
-  // Overall deadline for all providers this call.
-  const endAt = Date.now() + (opts.timeoutMs ?? 45000);
   const allow = (p: string) => !opts.only || opts.only.includes(p);
   const wantStream = opts.stream && (opts.stream.onReasoning || opts.stream.onContent) ? opts.stream : null;
 
+  // Every endpoint for this model nickname, in try order: fast Kilo model, keyed providers (Groq, Gemini, ...), then the rest of the free models.
+  const all: Endpoint[] = [];
+  const seen = new Set<string>();
   for (const row of chain) {
-    if (endAt - Date.now() < 1500) break;
-    // Fast free Kilo model first, then keyed providers (Groq, Gemini, ...), then the rest of the free models.
     const eps: Endpoint[] = [
       ...(row.kiloFirst && allow("kilo") ? kilo.slice(0, 1) : []),
       ...keyedEndpoints(row, allow),
       ...(!row.kiloFirst && allow("kilo") ? kilo.slice(0, 2) : []),
       ...(row.kiloFirst && allow("kilo") ? kilo.slice(1) : []),
     ];
+    for (const ep of eps) {
+      if (seen.has(ep.name)) continue;
+      if (!opts.tools?.length && (kiloCache.toolOnly || []).includes(ep.model)) continue;
+      seen.add(ep.name);
+      all.push(ep);
+    }
+  }
 
-    for (let ei = 0; ei < eps.length; ei++) {
-      const ep = eps[ei];
-      if (tried.has(ep.name)) continue;
+  const errors: string[] = [];
+  let timedOut = 0;
+  const failCount = new Map<string, number>();
+  const retries = Math.max(0, Math.min(2, opts.retries ?? 1));
+  const firstMs = Math.max(2000, opts.timeoutMs ?? 45000);
+  const retryBudget = Math.max(6000, opts.retryMs ?? 20000);
+  let rounds = 0;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const isRetry = attempt > 0;
+    // Each round has its own deadline, so a retry round gets fresh time for other models.
+    const endAt = Date.now() + (isRetry ? retryBudget : firstMs);
+    // On a retry round, try models that have not failed yet first; models that already timed out go last.
+    const list = isRetry ? [...all].sort((a, b) => (failCount.get(a.name) || 0) - (failCount.get(b.name) || 0)) : all;
+    const triedThis = new Set<string>();
+    rounds++;
+    for (let i = 0; i < list.length; i++) {
+      const ep = list[i];
+      if (triedThis.has(ep.name)) continue;
       const left = endAt - Date.now();
       if (left < 1500) break;
-      tried.add(ep.name);
-      if (!opts.tools?.length && (kiloCache.toolOnly || []).includes(ep.model)) continue;
+      triedThis.add(ep.name);
       let sent = 0;
       const stream = wantStream
         ? {
@@ -768,11 +814,12 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
             },
           }
         : null;
+      const started = Date.now();
       try {
         // Give slow reasoning models real time, but keep a slice of the budget for the next provider.
-        const cap = ep.name.startsWith("kilo:") ? 35000 : 40000;
-        const more = eps.slice(ei + 1).some((x) => !tried.has(x.name));
-        const reserve = more ? Math.min(10000, Math.floor(left * 0.3)) : 0;
+        const cap = isRetry ? 25000 : ep.name.startsWith("kilo:") ? 35000 : 40000;
+        const more = list.slice(i + 1).some((x) => !triedThis.has(x.name));
+        const reserve = more ? Math.min(isRetry ? 4000 : 10000, Math.floor(left * (isRetry ? 0.4 : 0.3))) : 0;
         const base: EndpointOpts = { temperature, maxTokens, tools: opts.tools, signal: opts.signal, timeoutMs: Math.max(2000, Math.min(left - reserve, cap)) };
         if (stream) return await tryEndpointStream(ep, messages, { ...base, stream });
         return await tryEndpoint(ep, messages, base);
@@ -780,13 +827,25 @@ export async function chat(modelKey: string, messages: ChatMsg[], opts: ChatOpti
         if (opts.signal?.aborted) throw e;
         // Provider died mid-stream: clear its partial text before the next one.
         if (stream && sent > 0) wantStream?.onReset?.();
-        errors.push(e?.message || String(e));
+        failCount.set(ep.name, (failCount.get(ep.name) || 0) + 1);
+        if (isTimeoutError(e)) {
+          timedOut++;
+          const secs = Math.max(1, Math.round((Date.now() - started) / 1000));
+          errors.push(`${ep.name} timed out after ${secs}s`);
+        } else {
+          const msg = String(e?.message || e || "failed").slice(0, 240);
+          errors.push(msg.includes(ep.name) ? msg : `${ep.name} failed: ${msg}`);
+        }
       }
     }
+    if (opts.signal?.aborted) break;
   }
+
   // Providers can reject tool history: retry once as plain text.
-  if (hasToolData(opts.tools, messages)) return chat(modelKey, toPlainMessages(messages), { ...opts, tools: undefined, timeoutMs: Math.max(4000, endAt - Date.now()) });
-  throw new Error(errors.length ? `all models failed — ${errors.slice(0, 4).join(" | ")}` : "time ran out before any model answered");
+  if (hasToolData(opts.tools, messages)) {
+    return chat(modelKey, toPlainMessages(messages), { ...opts, tools: undefined, retries: 0, timeoutMs: Math.max(8000, retryBudget) });
+  }
+  throw new Error(modelErrorText({ errors, timedOut, models: failCount.size, rounds, totalMs: Date.now() - callStarted }));
 }
 
 /** Plain text completion (no tools). */

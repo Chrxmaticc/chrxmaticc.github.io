@@ -404,13 +404,18 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
       // On the last step or near the time limit, stop offering tools so the model has to answer in text.
       const lastTry = i >= stepBudget || timeLeft() < 15000;
       roundText = "";
+      const roundLeft = timeLeft();
+      const timeoutMs = lastTry ? Math.max(4000, roundLeft - 3000) : Math.max(12000, Math.min(roundLeft - 11000, 60000));
+      // One retry round on other models if every model fails or times out (fresh time, but keep it inside this turn's budget).
+      const retryMs = Math.max(10000, Math.min(20000, roundLeft - timeoutMs - 3000));
       const r = await chat(modelKey, messages, {
         temperature: (opts.modeOverride || bot.mode) === "insane" ? 0.9 : 0.75,
         maxTokens: lastTry ? 1800 : 5000,
         tools: lastTry ? undefined : tools,
         signal: opts.signal,
         // Keep time for the final text.
-        timeoutMs: lastTry ? Math.max(4000, timeLeft() - 3000) : Math.max(12000, Math.min(timeLeft() - 11000, 60000)),
+        timeoutMs,
+        retryMs,
         stream: emit
           ? {
               onReset: () => {
@@ -558,6 +563,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
           tools: undefined,
           signal: opts.signal,
           timeoutMs: Math.max(4000, timeLeft() - 1200),
+          retryMs: 10000,
         });
         const t = cleanReplyText(r.content);
         if (t) {
