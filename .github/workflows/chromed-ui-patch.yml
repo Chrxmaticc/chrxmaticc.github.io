@@ -13,7 +13,7 @@ jobs:
           fetch-depth: 0
       - name: apply ui patch
         run: |
-          cat .chromed-p/p* | tr -d '[:space:]' | base64 -d | gunzip > /tmp/ui.patch
+          cat .chromed-p/p* | gunzip > /tmp/ui.patch
           git apply --whitespace=nowarn /tmp/ui.patch
           git config user.name "Chrxmaticc"
           git config user.email "chrxmaticc@users.noreply.github.com"
