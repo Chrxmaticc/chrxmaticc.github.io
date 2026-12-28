@@ -706,3 +706,211 @@
 .land-foot-links a:hover { color: #24221f; background: rgba(35, 32, 27, 0.05); }
 .land-foot-note { color: #9b958b; }
 
+
+/* ── unslop polish: quiet chrome, solid coral, calm motion ── */
+.land {
+  --laccent: #b45336;
+  --laccent-soft: rgba(180, 83, 54, 0.11);
+}
+.land, .land h1, .land h2, .land h3, .land .land-brand-name, .land .land-mode-cell b,
+.land .land-faq-item summary, .land .land-btn, .land .land-foot-brand {
+  font-family: var(--display);
+}
+.land-core-svg, .hc-spin-slow, .hc-spin-rev, .hc-spin-mid, .hc-orbit-a, .hc-orbit-b,
+.hc-orbit-c, .land-final-rings, .land-bar, .sg-dash, .sg-flow, .sg-node, .land-pulse {
+  animation: none !important;
+}
+.land-pulse { box-shadow: none; }
+.land-hero-art::before { display: none; }
+.land-eyebrow {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #6d6860;
+  gap: 8px;
+}
+.land-eyebrow .land-pulse { width: 6px; height: 6px; background: var(--laccent); }
+.land-hero h1 {
+  font-family: var(--display);
+  font-size: clamp(48px, 6.6vw, 96px);
+  line-height: 0.95;
+  letter-spacing: -0.045em;
+  font-weight: 700;
+  margin: 22px 0 20px;
+}
+.land-hero h1 em, .land-h2 em, .land-final-h em {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+  color: var(--laccent);
+}
+.land-h2 {
+  font-family: var(--display);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
+  font-size: clamp(34px, 4.6vw, 64px);
+}
+.land-final-h { font-weight: 700; letter-spacing: -0.042em; line-height: 0.98; }
+.land-hero-sub { color: #5e574f; font-size: 16.5px; line-height: 1.65; }
+.land-sub { color: #5e574f; font-size: 16px; line-height: 1.65; }
+.land-kicker {
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: #8a8379;
+  gap: 10px;
+}
+.land-kicker::before, .land-kicker.center::after { background: var(--laccent); }
+.land-stats b { font-family: var(--display); font-weight: 600; font-size: 28px; letter-spacing: -0.03em; }
+.land-stats span { text-transform: none; letter-spacing: 0; font-size: 12px; color: #8a8379; margin-top: 6px; }
+.land-links a { border-radius: 8px; font-weight: 500; font-size: 13.5px; padding: 8px 12px; }
+.land-brand-tag {
+  border-radius: 5px;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-family: var(--sans);
+  font-weight: 600;
+  font-size: 10.5px;
+  padding: 2px 7px;
+}
+.land-btn {
+  border-radius: 12px;
+  font-family: var(--display);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.land-btn:hover svg, .land-btn:active { transform: none; }
+.land-btn-lg { height: 52px; padding: 0 24px; font-size: 15px; }
+.land-btn-sm { height: 38px; padding: 0 15px; font-size: 13px; border-radius: 10px; }
+.land-btn-solid { background: #24221f; color: #ffffff; border-color: #24221f; box-shadow: none; }
+.land-btn-solid:hover { background: #34312d; border-color: #34312d; color: #ffffff; box-shadow: none; }
+.land-btn-ghost { background: transparent; color: #24221f; border-color: rgba(35, 32, 27, 0.18); }
+.land-btn-ghost:hover { background: #ffffff; border-color: rgba(35, 32, 27, 0.32); }
+.land-marquee { padding: 14px 32px; }
+.land-marquee-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px 22px;
+  max-width: 1320px;
+  margin: 0 auto;
+}
+.land-marquee-item {
+  padding-right: 0;
+  gap: 12px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #6d6860;
+}
+.land-diamond { width: 8px; height: 8px; color: var(--laccent); }
+.land-bento { gap: 16px; }
+.land-card {
+  border-radius: 20px;
+  padding: 24px;
+  min-height: 244px;
+  transition: border-color 0.18s ease;
+}
+.land-card:hover {
+  border-color: rgba(35, 32, 27, 0.2);
+  transform: none;
+  box-shadow: 0 1px 2px rgba(35, 32, 27, 0.03);
+}
+.land-ico { width: 40px; height: 40px; border-radius: 10px; background: var(--laccent-soft); color: var(--laccent); }
+.land-card h3 { font-size: 21px; font-weight: 700; letter-spacing: -0.03em; }
+.land-team h3 { font-size: 31px; }
+.land-card p { color: #5e574f; font-size: 14px; line-height: 1.62; }
+.land-chip {
+  border-radius: 7px;
+  background: #f7f5f0;
+  border-color: rgba(35, 32, 27, 0.1);
+  color: #5d574f;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  padding: 5px 9px;
+}
+.land-note { font-family: var(--sans); font-size: 11.5px; letter-spacing: 0; color: #8a8379; }
+.land-rows div { font-family: var(--sans); font-size: 12px; letter-spacing: 0; }
+.land-rows i { box-shadow: none; }
+.land-modes-section { background: #efede6; }
+.land-modes-wrap { padding-top: 96px; padding-bottom: 96px; }
+.land-mode-grid { margin-top: 40px; border-radius: 20px; }
+.land-mode-cell { min-height: 142px; padding: 22px 20px 24px; }
+.land-mode-cell:hover { background: #ffffff; }
+.land-mode-num { font-family: var(--sans); font-size: 11px; letter-spacing: 0; color: #9b958b; margin-bottom: 18px; }
+.land-mode-cell b { font-weight: 700; font-size: 19px; letter-spacing: -0.025em; }
+.land-mode-cell p { color: #625d55; font-size: 13px; }
+.land-steps { gap: 16px; margin-top: 44px; }
+.land-step {
+  border-radius: 18px;
+  padding: 22px;
+  min-height: 216px;
+  transition: border-color 0.18s ease;
+}
+.land-step:hover { transform: none; border-color: rgba(35, 32, 27, 0.2); }
+.land-step-num {
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #9b958b;
+  -webkit-text-stroke: 0;
+  margin-bottom: 18px;
+}
+.land-step .land-ico { width: 36px; height: 36px; border-radius: 10px; margin-bottom: 14px; }
+.land-step h3 { font-weight: 700; font-size: 17px; letter-spacing: -0.025em; }
+.land-step p { color: #5e574f; font-size: 13.5px; }
+.land-term {
+  border-radius: 18px;
+  box-shadow: 0 1px 2px rgba(35, 32, 27, 0.03), 0 12px 30px -26px rgba(48, 40, 30, 0.25);
+}
+.land-term-bar { text-transform: none; letter-spacing: 0.02em; font-family: var(--sans); font-size: 12px; }
+.land-term-body { font-family: var(--code); font-size: 12.5px; gap: 12px; }
+.land-term-k { text-transform: none; letter-spacing: 0.01em; font-family: var(--sans); font-size: 11.5px; font-weight: 600; }
+.land-faq { margin-top: 40px; }
+.land-faq-item summary {
+  font-family: var(--display);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  padding: 22px 0;
+  transition: color 0.16s ease;
+}
+.land-faq-item summary:hover { padding-left: 0; color: var(--laccent); }
+.land-faq-item[open] summary { color: var(--laccent); }
+.land-faq-plus { width: 18px; height: 18px; }
+.land-faq-item p { padding: 0 0 24px; color: #5e574f; font-size: 15px; line-height: 1.65; max-width: 700px; }
+.land-final {
+  background: #f2eee7;
+  padding: 128px 32px;
+}
+.land-final-rings { opacity: 0.55; animation: none; }
+.land-final-h { font-size: clamp(40px, 6.8vw, 96px); }
+.land-final .land-sub { color: #5e574f; margin-top: 22px; }
+.land-foot { padding: 24px 32px; }
+.land-foot-links a { border-radius: 8px; font-weight: 500; }
+.land-foot-note { font-family: var(--sans); font-size: 11.5px; letter-spacing: 0; color: #8a8379; }
+.land a:focus-visible, .land button:focus-visible, .land summary:focus-visible { outline-color: var(--laccent); }
+@media (max-width: 760px) {
+  .land-hero h1 { font-size: clamp(42px, 12vw, 64px); }
+  .land-marquee { padding: 14px 18px; }
+  .land-marquee-list { justify-content: flex-start; gap: 8px 16px; }
+  .land-section { padding: 72px 18px; }
+  .land-mode-grid { margin-top: 32px; }
+  .land-final { padding: 96px 18px; }
+}

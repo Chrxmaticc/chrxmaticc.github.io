@@ -108,27 +108,6 @@ const FAQS = [
   },
 ];
 
-const MODE_ROW_A = ["insane", "suspicious", "comedian", "unfiltered", "vibe"];
-const MODE_ROW_B = ["paranoid", "disappointed", "teacher", "silent", "depressed"];
-
-function ModeMarquee({ items, reverse = false }: { items: string[]; reverse?: boolean }) {
-  const half = [...items, ...items];
-  return (
-    <div className={`land-mode-marquee ${reverse ? "rev" : ""}`} aria-hidden="true">
-      <div className="land-mode-track">
-        {half.concat(half).map((m, i) => (
-          <span key={i} className={`land-mode-word ${i % 2 ? "outline" : ""}`}>
-            {m}
-            <svg viewBox="0 0 20 20" className="land-mode-star" aria-hidden="true">
-              <path d="M10 1l2.2 6.8L19 10l-6.8 2.2L10 19l-2.2-6.8L1 10l6.8-2.2L10 1z" fill="currentColor" />
-            </svg>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export default function LandingPage() {
   return (
     <div className="land">
@@ -184,20 +163,16 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ── marquee ─────────────────────────────────────── */}
-      <div className="land-marquee" aria-hidden="true">
-        <div className="land-marquee-track">
-          {[0, 1].map((dup) => (
-            <div className="land-marquee-half" key={dup}>
-              {MARQUEE.map((m) => (
-                <span className="land-marquee-item" key={m}>
-                  {m}
-                  <svg viewBox="0 0 12 12" className="land-diamond" aria-hidden="true">
-                    <rect x="6" y="0.6" width="7.6" height="7.6" transform="rotate(45 6 4.4)" fill="none" stroke="currentColor" strokeWidth="1.2" />
-                  </svg>
-                </span>
-              ))}
-            </div>
+      {/* ── capability strip ───────────────────────────── */}
+      <div className="land-marquee" aria-label="Features">
+        <div className="land-marquee-list">
+          {MARQUEE.map((m) => (
+            <span className="land-marquee-item" key={m}>
+              {m}
+              <svg viewBox="0 0 12 12" className="land-diamond" aria-hidden="true">
+                <rect x="6" y="0.6" width="7.6" height="7.6" transform="rotate(45 6 4.4)" fill="none" stroke="currentColor" strokeWidth="1.2" />
+              </svg>
+            </span>
           ))}
         </div>
       </div>
@@ -353,17 +328,13 @@ export default function LandingPage() {
 
       {/* ── modes ───────────────────────────────────────── */}
       <section id="modes" className="land-modes-section">
-        <div className="land-section land-modes-head">
+        <div className="land-section land-modes-wrap">
           <div className="land-kicker">02 — ten ways to lose your mind</div>
           <h2 className="land-h2">
             pick a mode.
             <br />
             <em>regret nothing.</em>
           </h2>
-        </div>
-        <ModeMarquee items={MODE_ROW_A} />
-        <ModeMarquee items={MODE_ROW_B} reverse />
-        <div className="land-section land-modes-grid-wrap">
           <div className="land-mode-grid">
             {MODES.map((m, i) => (
               <div className="land-mode-cell" key={m.key}>
@@ -505,7 +476,7 @@ export default function LandingPage() {
           <a href="/index.html">old site</a>
           <a href="https://github.com/Chrxmaticc" target="_blank" rel="noreferrer">github</a>
         </div>
-        <span className="land-foot-note">warm light · svg only · built by chrxmaticc</span>
+        <span className="land-foot-note">built by chrxmaticc</span>
       </footer>
     </div>
   );

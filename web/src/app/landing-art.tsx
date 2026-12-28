@@ -1,28 +1,15 @@
 "use client";
 
-// Hero art for the landing page. One big animated monochrome SVG with pointer parallax.
+// Hero art for the landing page. One static monochrome SVG.
 
-import React, { useCallback, useRef, useState } from "react";
+import React from "react";
 
 export function HeroCore() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [tilt, setTilt] = useState({ x: 0, y: 0 });
-
-  const onMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const el = ref.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const x = ((e.clientX - r.left) / r.width - 0.5) * 2;
-    const y = ((e.clientY - r.top) / r.height - 0.5) * 2;
-    setTilt({ x, y });
-  }, []);
-
-  const onLeave = useCallback(() => setTilt({ x: 0, y: 0 }), []);
-  const tx = (m: number) => (tilt.x * m).toFixed(2);
-  const ty = (m: number) => (tilt.y * m).toFixed(2);
+  const tx = (_m: number) => "0.00";
+  const ty = (_m: number) => "0.00";
 
   return (
-    <div className="land-core" ref={ref} onPointerMove={onMove} onPointerLeave={onLeave} aria-hidden="true">
+    <div className="land-core" aria-hidden="true">
       <svg viewBox="0 0 640 640" className="land-core-svg" role="presentation">
         <defs>
           <radialGradient id="hc-bg" cx="50%" cy="50%" r="50%">

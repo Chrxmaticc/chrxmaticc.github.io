@@ -15,7 +15,7 @@ const FAB: React.CSSProperties = {
   gap: 7,
   height: 36,
   padding: "0 13px",
-  borderRadius: 999,
+  borderRadius: 12,
   border: "1px solid var(--border-2)",
   background: "var(--panel)",
   color: "var(--text)",
