@@ -14,6 +14,7 @@ const NAV: { key: Tab; label: string; short: string; icon: IconName; group: "mai
   { key: "github", label: "GitHub sync", short: "GitHub", icon: "gitBranch", group: "tools" },
   { key: "email", label: "Email", short: "Email", icon: "mail", group: "tools" },
   { key: "apps", label: "Apps", short: "Apps", icon: "play", group: "tools" },
+  { key: "plugins", label: "Plugins", short: "Plugins", icon: "sparkles", group: "tools" },
   { key: "memory", label: "Memory", short: "Memory", icon: "brain", group: "tools" },
   { key: "settings", label: "Settings", short: "Settings", icon: "sliders", group: "tools" },
 ];

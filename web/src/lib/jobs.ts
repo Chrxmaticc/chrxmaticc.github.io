@@ -3,6 +3,7 @@
 // closed, the tab is hidden or the phone locks. The page can poll the job to get the reply.
 
 import { col, get, insert, update, newId } from "./store";
+import type { AskQuestion, SubBotView } from "./plugin-meta";
 
 export interface ChatJob {
   id: string;
@@ -23,6 +24,12 @@ export interface ChatJob {
   steps?: { tool: string; args: string; result: string; ms?: number }[];
   edits?: any[];
   images?: string[];
+  /** A question from the ask_user plugin; the page shows the answer menu. */
+  question?: AskQuestion | null;
+  /** Temporary helper bots from the spawn_sub_bots plugin. */
+  subBots?: SubBotView[];
+  /** Suggested next prompts from the follow-up chips plugin. */
+  suggestions?: string[];
   model?: string;
   provider?: string;
   error?: string | null;

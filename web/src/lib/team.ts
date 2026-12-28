@@ -13,7 +13,7 @@ import { DEFAULT_TOOL_NAMES } from "./tools";
 export const TEAM_CONCURRENCY_LIMIT = 6;
 
 export async function runTeam(userId: string, prompt: string): Promise<RunResult[]> {
-  const bots = (await list(col(userId, "bots"), 100)).filter((b) => b.enabled !== false);
+  const bots = (await list(col(userId, "bots"), 100)).filter((b) => b.enabled !== false && !b.temp);
   return runAll(userId, bots.map((b) => b.id), prompt);
 }
 
@@ -47,7 +47,7 @@ function parsePlan(raw: string, bots: any[]): { botId: string; task: string }[] 
 }
 
 export async function teamAll(userId: string, prompt: string): Promise<{ plan: { botId: string; name: string; task: string }[]; results: RunResult[]; final: string; error?: string }> {
-  const bots = (await list(col(userId, "bots"), 100)).filter((b) => b.enabled !== false).slice(0, TEAM_CONCURRENCY_LIMIT);
+  const bots = (await list(col(userId, "bots"), 100)).filter((b) => b.enabled !== false && !b.temp).slice(0, TEAM_CONCURRENCY_LIMIT);
   if (!bots.length) return { plan: [], results: [], final: "no bots yet — make one in the bots panel", error: "no bots" };
 
   const roster = bots
@@ -109,7 +109,7 @@ function due(interval: string | undefined, lastRun: number | undefined, now: num
 }
 
 export async function runDueScheduled(userId: string, now = Date.now()) {
-  const bots = (await list(col(userId, "bots"), 100)).filter((b) => b.enabled !== false && b.instruction && due(b.schedule, b.lastRun, now));
+  const bots = (await list(col(userId, "bots"), 100)).filter((b) => b.enabled !== false && !b.temp && b.instruction && due(b.schedule, b.lastRun, now));
   // Keep each cron run under Vercel's time box: at most 3 bots per tick.
   const picked = bots.slice(0, 3);
   const results: any[] = [];

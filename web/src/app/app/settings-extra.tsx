@@ -4,7 +4,8 @@
 // Kept in a small file so the main panels stay easy to read.
 
 import React, { useEffect, useState } from "react";
-import { Icon } from "../icons";
+import { Icon, type IconName } from "../icons";
+import { DEFAULT_PLUGINS, PLUGIN_LIST, type PluginKey, type PluginState } from "@/lib/plugin-meta";
 import {
   api,
   copyToClipboard,
@@ -331,6 +332,93 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
             <div><span><kbd>tab</kbd></span><small>take the first palette pick</small></div>
             <div><span><kbd>esc</kbd></span><small>close a menu, or stop generating</small></div>
             <div><span>drop files</span><small>attach up to 4 text or code files</small></div>
+          </div>
+        </div>
+
+        <StatusStrip status={status} />
+      </div>
+    </div>
+  );
+}
+
+/* ── plugins panel ────────────────────────────────────── */
+
+export function PluginsPanel({ status, refreshStatus }: { status: any; refreshStatus: () => Promise<any> }) {
+  const [plugins, setPlugins] = useState<PluginState>({ ...DEFAULT_PLUGINS, ...(status?.plugins || {}) });
+  const [busy, setBusy] = useState<PluginKey | "">("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api("/api/settings")
+      .then((d) => {
+        if (alive && d.plugins) setPlugins({ ...DEFAULT_PLUGINS, ...d.plugins });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function toggle(key: PluginKey, value: boolean) {
+    const conf = PLUGIN_LIST.find((p) => p.key === key);
+    const prev = plugins;
+    setPlugins({ ...plugins, [key]: value });
+    setBusy(key);
+    setMsg(null);
+    try {
+      const d = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ plugins: { [key]: value } }) });
+      if (d.plugins) setPlugins({ ...DEFAULT_PLUGINS, ...d.plugins });
+      setMsg({ ok: true, text: `${conf?.name || key} is now ${value ? "on" : "off"}. It applies to the next message.` });
+      await refreshStatus();
+    } catch (e: any) {
+      setPlugins(prev);
+      setMsg({ ok: false, text: e.message || "could not save plugins" });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const onCount = PLUGIN_LIST.filter((p) => plugins[p.key]).length;
+
+  return (
+    <div className="page">
+      <div className="page-inner">
+        <h2>Plugins</h2>
+        <p className="lead">Addons for your bots. Toggle one on or off; changes apply to the next message. Everything here works inside chat and in team mode.</p>
+
+        <div className="card settings-card plugins-card">
+          <h3><Icon name="sparkles" size={17} /> addons <span className="tag">{onCount}/{PLUGIN_LIST.length} on</span></h3>
+          <div className="desc">Plugins add tools and UI to the bots on your account. They are off or on for every bot at once, and each one is enforced on the server.</div>
+          {PLUGIN_LIST.map((p) => {
+            const on = Boolean(plugins[p.key]);
+            return (
+              <div className="setting-row" key={p.key}>
+                <span className="setting-ico"><Icon name={p.icon as IconName} size={18} /></span>
+                <div className="setting-main">
+                  <b>{p.name} <span className="tag">{p.tag}</span></b>
+                  <p>{p.detail}</p>
+                </div>
+                <div className="setting-side">
+                  <span className={`state-tag ${on ? "on" : ""}`}>{on ? "on" : "off"}</span>
+                  <Switch checked={on} onChange={(v) => toggle(p.key, v)} disabled={busy === p.key} label={`${p.name} plugin`} />
+                </div>
+              </div>
+            );
+          })}
+          {msg && <div className={`setting-msg ${msg.ok ? "" : "err"}`}><Icon name={msg.ok ? "check" : "alert"} size={14} /> {msg.text}</div>}
+        </div>
+
+        <div className="card">
+          <h3><Icon name="command" size={17} /> how the chat plugins show up</h3>
+          <div className="desc" style={{ marginBottom: 0 }}>
+            <b>Questions:</b> when a bot calls <span className="mono">ask_user</span>, the chat box at the bottom turns into answer buttons and a box for your own answer. Pick one or type your own and the bot keeps going. Press <b>skip</b> to ignore the question and use the normal chat box.
+            <br /><br />
+            <b>Temp sub-bots:</b> a bot can call <span className="mono">spawn_sub_bots</span> to start up to 4 short-lived helpers for separate parts of a job. They appear under its message while they work, then get deleted when they answer.
+            <br /><br />
+            <b>Follow-up chips:</b> after a reply, tap one of the suggested next prompts under the message to send it right away.
+            <br /><br />
+            <b>Auto memory:</b> bots save lasting facts with the remember tool; see them in Memory. <b>Safe mode:</b> blocks side effects and shell tools for advice-only chats.
           </div>
         </div>
 

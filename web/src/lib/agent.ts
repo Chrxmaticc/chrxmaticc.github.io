@@ -6,7 +6,7 @@ import { buildSystemPrompt, type ModeKey, type ModelKey, pickSmartModel } from "
 import { runTool, toolDefs, DEFAULT_TOOL_NAMES, type ToolCtx } from "./tools";
 import { cloneToolDef, runCloneWebsite } from "./clone";
 import { findRepoToolDef, runFindSiteRepo } from "./findrepo";
-import { col, get, insert, list, update, setSetting, getSetting } from "./store";
+import { col, get, insert, list, update, remove, setSetting, getSetting } from "./store";
 import { getAutoApprove, getProfile } from "./settings";
 import { findLearned, getLearning, learningNote } from "./feedback";
 import {
@@ -35,6 +35,21 @@ import { effortFor, type EffortKey } from "./effort";
 import type { RepoEdit } from "./diff";
 import { repoContext } from "./repocontext";
 import { fixToolCall, toPlainMessages, fileReply } from "./aifix";
+import {
+  getPlugins,
+  pluginPrompt,
+  ASK_USER_TOOL,
+  SPAWN_SUBBOTS_TOOL,
+  cleanAskQuestion,
+  cleanSubBotTasks,
+  formatAskQuestion,
+  safeModeBlocks,
+  generateFollowups,
+  READONLY_BLOCKED,
+  type AskQuestion,
+  type SubBotView,
+  type SubBotTask,
+} from "./plugins";
 
 export interface BotDoc {
   id: string;
@@ -69,6 +84,12 @@ export interface RunResult {
   thinking?: string;
   /** Auto-approved repo edits in this turn, with their line diffs and revert ids. */
   edits?: RepoEdit[];
+  /** A question from the ask_user plugin; the chat box waits for the user's answer. */
+  question?: AskQuestion;
+  /** Temporary helper bots used by the spawn_sub_bots plugin. */
+  subBots?: SubBotView[];
+  /** Suggested next prompts from the follow-up chips plugin. */
+  suggestions?: string[];
 }
 
 /** Live events sent while a bot turn runs (used by the streaming chat API). */
@@ -78,7 +99,8 @@ export type AgentEvent =
   | { type: "reset" }
   | { type: "tool"; index: number; tool: string; args: string }
   | { type: "result"; index: number; tool: string; result: string; ms?: number }
-  | { type: "repo_edit"; edit: RepoEdit };
+  | { type: "repo_edit"; edit: RepoEdit }
+  | { type: "subbots"; subBots: SubBotView[] };
 
 /** Lowercase and straighten curly quotes so the checks see what the model wrote. */
 function normText(s: string): string {
@@ -129,7 +151,7 @@ export async function ensureStarterBot(userId: string): Promise<BotDoc> {
     const active = (await get(bots, activeId)) as BotDoc | null;
     if (active) return active;
   }
-  const existing = (await list(bots, 1))[0] as BotDoc | undefined;
+  const existing = (await list(bots, 6)).find((b: any) => !b.temp) as BotDoc | undefined;
   if (existing) {
     await setSetting(userId, "activeBot", existing.id);
     return existing;
@@ -152,7 +174,7 @@ export async function ensureStarterBot(userId: string): Promise<BotDoc> {
   return bot;
 }
 
-export async function runBot(botId: string, userText: string, opts: { userId: string; maxSteps?: number; modeOverride?: ModeKey; modelOverride?: ModelKey; effort?: EffortKey; save?: boolean; history?: { role: "user" | "assistant"; content: string }[]; onEvent?: (ev: AgentEvent) => void; signal?: AbortSignal; budgetMs?: number }): Promise<RunResult> {
+export async function runBot(botId: string, userText: string, opts: { userId: string; maxSteps?: number; modeOverride?: ModeKey; modelOverride?: ModelKey; effort?: EffortKey; save?: boolean; history?: { role: "user" | "assistant"; content: string }[]; onEvent?: (ev: AgentEvent) => void; signal?: AbortSignal; budgetMs?: number; temp?: boolean }): Promise<RunResult> {
   const userId = opts.userId;
   const emit = opts.onEvent;
   const bots = col(userId, "bots");
@@ -160,8 +182,17 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   if (!bot) throw new Error("bot not found");
   const eff = effortFor(opts.effort);
   const maxSteps = opts.maxSteps ?? eff.steps;
+  const plugins = await getPlugins(userId);
+  const isTemp = Boolean(opts.temp);
+  const askEnabled = plugins.questions && !isTemp;
+  const subBotsEnabled = plugins.subbots && !isTemp;
+  const followupsEnabled = plugins.followups && !isTemp;
+  const autoMemoryEnabled = plugins.automemory && !isTemp;
+  const readOnly = plugins.readonly;
   // Always-on tools (repo writes still wait for approval unless auto-approve is on).
-  const allow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file", "send_email", "list_email"])];
+  const baseAllow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file", "send_email", "list_email"])];
+  if (autoMemoryEnabled) baseAllow.push("remember");
+  const allow = readOnly ? [...new Set(baseAllow)].filter((t) => !READONLY_BLOCKED.has(t)) : [...new Set(baseAllow)];
   // Attached file text is context, not the ask: check the words the user typed without the attached-files block.
   const askText = userText.split(/\n\n--- attached files ---/)[0].trim().slice(0, 4000);
   const imageAsk = looksLikeImageAsk(askText);
@@ -197,6 +228,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     email: process.env.EMAIL_INBOUND_ADDRESS || undefined,
     extra: [
       eff.prompt,
+      pluginPrompt({ ...plugins, questions: askEnabled, subbots: subBotsEnabled, automemory: autoMemoryEnabled }),
       nameLine,
       learnNote,
       repoNote,
@@ -235,7 +267,14 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     allow,
     autoApprove,
   };
-  const tools = [...toolDefs(allow), ...(allow.includes("clone_website") ? [cloneToolDef] : []), ...(allow.includes("find_site_repo") ? [findRepoToolDef] : []), IMAGE_TOOL_DEF];
+  const tools = [
+    ...toolDefs(allow),
+    ...(allow.includes("clone_website") ? [cloneToolDef] : []),
+    ...(allow.includes("find_site_repo") ? [findRepoToolDef] : []),
+    IMAGE_TOOL_DEF,
+    ...(askEnabled ? [ASK_USER_TOOL] : []),
+    ...(subBotsEnabled ? [SPAWN_SUBBOTS_TOOL] : []),
+  ];
 
   const history: ChatMsg[] = opts.history?.length
     ? opts.history.slice(-24)
@@ -257,6 +296,11 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   let provider = "";
   let error: string | undefined;
   let thinking = "";
+  let askedQuestion: AskQuestion | null = null;
+  const currentQuestion = (): AskQuestion | null => askedQuestion;
+  const subBots: SubBotView[] = [];
+  let suggestions: string[] = [];
+  const helperMs = Math.max(15000, Math.min(45000, (opts.budgetMs ?? eff.budgetMs) - 12000));
   let refusalRetried = false;
   let searchFailed = false;
   let searchFound = false;
@@ -288,6 +332,97 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     provider = "feedback";
     usedLearned = true;
   }
+
+  const subBotSnapshot = () => subBots.map((v) => ({ ...v, steps: v.steps ? v.steps.map((s) => ({ ...s })) : undefined }));
+
+  /** spawn_sub_bots: make temporary helper bots, run their tasks at once, then delete them. */
+  const runSpawnSubBots = async (rawArgs: string): Promise<string> => {
+    let parsed: any = {};
+    try {
+      parsed = rawArgs ? JSON.parse(rawArgs) : {};
+    } catch {
+      return JSON.stringify({ error: "bad JSON arguments" });
+    }
+    const cleaned = cleanSubBotTasks(parsed);
+    if ("error" in cleaned) return JSON.stringify(cleaned);
+    const tasks = cleaned.tasks;
+    const stamp = Date.now().toString(36);
+    const views: SubBotView[] = tasks.map((t, idx) => ({
+      id: `${stamp}-${idx}`,
+      name: t.name || `helper ${idx + 1}`,
+      task: t.task,
+      status: "running",
+    }));
+    subBots.push(...views);
+    emit?.({ type: "subbots", subBots: subBotSnapshot() });
+
+    const runOne = async (t: SubBotTask, view: SubBotView, idx: number) => {
+      const started = Date.now();
+      let tempId = "";
+      try {
+        const parentTools = bot.tools?.length ? [...bot.tools] : [...DEFAULT_TOOL_NAMES];
+        const temp = await insert(col(userId, "bots"), {
+          name: `helper ${idx + 1}: ${t.name}`.slice(0, 40),
+          mode: bot.mode,
+          model: bot.model,
+          customPrompt:
+            (bot.customPrompt ? bot.customPrompt + "\n\n" : "") +
+            `You are a temporary helper sub-bot spawned by ${bot.name} to do ONE task. Do not ask the user questions. Do not spawn other bots. Do the task with the tools you need and give a short, concrete answer with real findings. If something fails, say exactly what failed.`,
+          repo: bot.repo || "",
+          branch: bot.branch || "",
+          tools: parentTools.filter((x) => x !== "delegate_task"),
+          emailTo: bot.emailTo || "",
+          schedule: "",
+          instruction: "",
+          enabled: true,
+          history: [],
+          temp: true,
+          parentBotId: bot.id,
+          expiresAt: Date.now() + 10 * 60 * 1000,
+        });
+        tempId = String(temp.id);
+        const r = await runBot(tempId, `Helper task from ${bot.name}:\n${t.task}`, {
+          userId,
+          maxSteps: 3,
+          budgetMs: helperMs,
+          save: false,
+          history: [],
+          signal: opts.signal,
+          temp: true,
+        });
+        view.status = r.error ? "error" : "done";
+        view.reply = String(r.reply || "").slice(0, 4000);
+        view.error = r.error ? String(r.error).slice(0, 400) : undefined;
+        view.steps = (r.steps || []).slice(0, 12).map((s) => ({ tool: s.tool, args: String(s.args || "").slice(0, 300), result: String(s.result || "").slice(0, 400), ms: s.ms }));
+        view.model = r.model;
+        view.provider = r.provider;
+      } catch (e: any) {
+        view.status = "error";
+        view.error = String(e?.message || "helper failed").slice(0, 400);
+      } finally {
+        view.ms = Date.now() - started;
+        if (tempId) {
+          try {
+            await remove(col(userId, "bots"), tempId);
+          } catch {}
+        }
+        emit?.({ type: "subbots", subBots: subBotSnapshot() });
+      }
+      return { name: view.name, task: t.task.slice(0, 400), status: view.status, reply: view.reply || view.error || "" };
+    };
+
+    let results: { name: string; task: string; status: string; reply: string }[] = [];
+    try {
+      results = await Promise.all(tasks.map((t, idx) => runOne(t, views[idx], idx)));
+    } catch (e: any) {
+      return JSON.stringify({ error: `the helper run failed: ${String(e?.message || e).slice(0, 200)}` });
+    }
+    if (opts.signal?.aborted) throw new Error("stopped by user");
+    return JSON.stringify({
+      helpers: results,
+      note: "the temporary helpers finished and were deleted. use their real findings in your own final answer. do not paste raw helper JSON.",
+    });
+  };
 
   // Run one tool call. Reserve its step slot now so parallel calls keep stable indexes.
   // Read-only tools: an identical call twice in one turn reuses the first result.
@@ -329,7 +464,28 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         try { parsed = rawArgs ? JSON.parse(rawArgs) : {}; } catch {}
         const miss = def ? missingRequired(def.function.parameters, parsed) : "";
         if (miss) result = JSON.stringify({ error: "missing required arguments: " + miss + ". send the full " + name + " call again." });
-        else result =
+        else if (readOnly && safeModeBlocks(name, rawArgs)) {
+          result = JSON.stringify({ error: "safe mode is ON in Plugins, so this action is blocked. Tell the user to turn off Safe mode if they want it. Read-only tools still work." });
+        } else if (name === "ask_user") {
+          if (!askEnabled) result = JSON.stringify({ error: "the questions plugin is off" });
+          else {
+            const q = cleanAskQuestion(parsed);
+            if ("error" in q) result = JSON.stringify({ error: q.error });
+            else {
+              askedQuestion = q;
+              result = JSON.stringify({
+                status: "waiting_for_user",
+                question: q.question,
+                choices: q.choices,
+                allow_custom: q.allowCustom,
+                note: "the chat box now shows this question to the user as buttons and a text box. stop and wait for their answer.",
+              });
+            }
+          }
+        } else if (name === "spawn_sub_bots") {
+          if (!subBotsEnabled) result = JSON.stringify({ error: "the temp sub-bots plugin is off" });
+          else result = await runSpawnSubBots(rawArgs);
+        } else result =
           name === "clone_website"
             ? await runCloneWebsite(rawArgs, ctx)
             : name === "find_site_repo"
@@ -412,6 +568,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const startedAt = Date.now();
   let budgetMs = opts.budgetMs ?? eff.budgetMs;
   const timeLeft = () => budgetMs - (Date.now() - startedAt);
+  let asked: AskQuestion | null = null;
   try {
     for (let i = 0; !usedLearned && i <= stepBudget; i++) {
       // An edit ask that read its files but has not written yet gets extra steps and time,
@@ -572,6 +729,11 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
         batchResults.push(...out);
       }
       for (const x of batchResults) messages.push({ role: "tool", tool_call_id: x.id, content: x.result });
+      // ask_user pauses the turn here: the chat box takes the answer and the user's reply starts the next turn.
+      if (currentQuestion()) {
+        roundText = "";
+        break;
+      }
       // After a read for an edit ask, tell the model to keep going and write the change.
       const readThisRound = batch.some((tc) => tc.function?.name === "repo_read_file");
       const wroteThisRound = batch.some((tc) => tc.function?.name === "repo_write_file");
@@ -586,9 +748,17 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     if (!reply) {
       reply = (steps.length ? "" : streamedText.trim()) || lastAssistantText || (repoPrefetched ? repoReplyFrom(repoPrefetched) : "");
     }
+    asked = currentQuestion();
+    if (asked) {
+      const intro = reply && !looksLikeActionPromise(reply) ? reply.trim() : "";
+      const qText = formatAskQuestion(asked);
+      const hasQ = intro.toLowerCase().includes(asked.question.slice(0, 36).toLowerCase());
+      reply = cleanReplyText(hasQ ? intro : `${intro ? intro + "\n\n" : ""}${qText}`);
+      if (!reply) reply = qText;
+    }
     const wroteFinal = steps.some((s) => s.tool === "repo_write_file");
-    // Tools ran but no real reply: ask once more (no tools). Skip it for an edit ask that still needs its write.
-    if (steps.length && timeLeft() > 4000 && (!reply || looksLikeActionPromise(reply)) && !(commitAsk && readFiles.length > 0 && !wroteFinal)) {
+    // Tools ran but no real reply: ask once more (no tools). Skip it for a question or an edit ask that still needs its write.
+    if (steps.length && !asked && timeLeft() > 4000 && (!reply || looksLikeActionPromise(reply)) && !(commitAsk && readFiles.length > 0 && !wroteFinal)) {
       if (reply) messages.push({ role: "assistant", content: reply });
       messages.push({
         role: "user",
@@ -615,7 +785,10 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     // Keep the real image link or error, never a refusal.
     if (imageAsk && imagePrefetched) reply = fixImageReply(reply, imagePrefetched, looksLikeRefusal(reply), looksLikeActionPromise(reply));
     // User said commit, but the reply is pasted code (or a write failed): report the real result and commit the code.
-    if (commitAsk) {
+    if (asked) {
+      // The question reply stands; never let the commit fallback or a generic fallback replace it.
+      if (!reply) reply = formatAskQuestion(asked);
+    } else if (commitAsk) {
       // The effort budget is a soft target and the route can run up to 300s: give the commit fallback the real time left.
       const hardLeft = Math.max(timeLeft(), 280000 - (Date.now() - startedAt));
       const beforeCommit = reply;
@@ -631,6 +804,12 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     } else {
       if (!reply || looksLikeActionPromise(reply)) reply = fileReply(readFiles) || reply;
       if (!reply) reply = (repoPrefetched ? repoReplyFrom(repoPrefetched) : "") || fallbackReply(steps);
+    }
+    // Follow-up chips: a short extra pass after the final reply (never blocks the reply if it fails).
+    if (followupsEnabled && !asked && reply && !usedLearned && timeLeft() > 4500) {
+      try {
+        suggestions = await generateFollowups(askText || userText, reply, Math.max(2500, Math.min(6500, timeLeft() - 1000)), opts.signal);
+      } catch {}
     }
   } catch (e: any) {
     error = e?.message || "run failed";
@@ -669,5 +848,19 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     await insert(col(userId, "activity"), { bot: bot.name, kind: "chat", text: userText.slice(0, 120), meta: { model, provider, error: error || null } });
   }
 
-  return { bot, reply, steps, images, model, provider, error, learned: usedLearned, thinking: thinking.trim() || undefined, edits };
+  return {
+    bot,
+    reply,
+    steps,
+    images,
+    model,
+    provider,
+    error,
+    learned: usedLearned,
+    thinking: thinking.trim() || undefined,
+    edits,
+    question: asked || undefined,
+    subBots: subBots.length ? subBotSnapshot() : undefined,
+    suggestions: suggestions.length ? suggestions : undefined,
+  };
 }

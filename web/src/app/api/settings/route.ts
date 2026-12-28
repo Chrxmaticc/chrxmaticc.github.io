@@ -9,18 +9,20 @@ import {
   type Appearance,
   type Profile,
 } from "@/lib/settings";
+import { getPlugins, setPlugins } from "@/lib/plugins";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   const a = await requireUser();
   if (isResponse(a)) return a;
-  const [autoApprove, profile, appearance] = await Promise.all([
+  const [autoApprove, profile, appearance, plugins] = await Promise.all([
     getAutoApprove(a.userId),
     getProfile(a.userId),
     getAppearance(a.userId),
+    getPlugins(a.userId),
   ]);
-  return ok({ autoApprove, profile, appearance });
+  return ok({ autoApprove, profile, appearance, plugins });
 }
 
 export async function PATCH(req: Request) {
@@ -30,11 +32,13 @@ export async function PATCH(req: Request) {
     autoApprove?: { email?: boolean; repo?: boolean };
     profile?: Partial<Profile>;
     appearance?: Partial<Appearance>;
+    plugins?: Partial<Record<string, boolean>>;
   }>(req);
   const hasAuto = Boolean(b.autoApprove && typeof b.autoApprove === "object");
   const hasProfile = Boolean(b.profile && typeof b.profile === "object");
   const hasAppearance = Boolean(b.appearance && typeof b.appearance === "object");
-  if (!hasAuto && !hasProfile && !hasAppearance) return bad("nothing to save");
+  const hasPlugins = Boolean(b.plugins && typeof b.plugins === "object");
+  if (!hasAuto && !hasProfile && !hasAppearance && !hasPlugins) return bad("nothing to save");
 
   if (hasAuto) {
     await setAutoApprove(a.userId, {
@@ -54,11 +58,15 @@ export async function PATCH(req: Request) {
       layout: b.appearance!.layout === undefined ? undefined : b.appearance!.layout,
     });
   }
+  if (hasPlugins) {
+    await setPlugins(a.userId, b.plugins as Partial<Record<any, boolean>>);
+  }
 
-  const [autoApprove, profile, appearance] = await Promise.all([
+  const [autoApprove, profile, appearance, plugins] = await Promise.all([
     getAutoApprove(a.userId),
     getProfile(a.userId),
     getAppearance(a.userId),
+    getPlugins(a.userId),
   ]);
-  return ok({ autoApprove, profile, appearance });
+  return ok({ autoApprove, profile, appearance, plugins });
 }

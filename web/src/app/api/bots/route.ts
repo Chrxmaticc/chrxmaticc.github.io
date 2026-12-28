@@ -13,7 +13,9 @@ export async function GET() {
   if (isResponse(a)) return a;
   const uid = a.userId;
   // Don't ship full chat history to the list.
-  const bots = (await list(col(uid, "bots"), 100)).map(({ history, ...rest }) => ({ ...rest, history: undefined }));
+  const bots = (await list(col(uid, "bots"), 100))
+    .filter((b: any) => !b.temp)
+    .map(({ history, ...rest }) => ({ ...rest, history: undefined }));
   const activeBot = await getSetting(uid, "activeBot", "");
   return ok({ bots, activeBot, toolNames: ALLOWED_TOOLS });
 }

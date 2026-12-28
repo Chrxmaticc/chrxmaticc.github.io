@@ -77,6 +77,9 @@ export async function POST(req: Request) {
         steps: [],
         edits: [],
         images: [],
+        question: null,
+        subBots: [],
+        suggestions: [],
         error: null,
       }, typeof jobId === "string" ? jobId : undefined);
       const live = job;
@@ -102,7 +105,7 @@ export async function POST(req: Request) {
         const now = Date.now();
         if (!force && now - lastPersist < 1200) return;
         lastPersist = now;
-        const patch = { text: live.text || "", thinking: live.thinking || "", steps: live.steps || [], edits: live.edits || [] };
+        const patch = { text: live.text || "", thinking: live.thinking || "", steps: live.steps || [], edits: live.edits || [], subBots: live.subBots || [] };
         saveChain = saveChain.then(() => updateJob(uid, job.id, patch)).catch(() => {});
       };
       // Stop button: the page asks the server to stop this job (see /api/chat/status).
@@ -120,7 +123,7 @@ export async function POST(req: Request) {
         let reply = "";
         let status: ChatJob["status"] = "error";
         let errMsg: string | null = null;
-        let result: { steps?: any[]; edits?: any[]; images?: string[]; model?: string; provider?: string; thinking?: string; learned?: boolean } = {};
+        let result: { steps?: any[]; edits?: any[]; images?: string[]; question?: any; subBots?: any[]; suggestions?: string[]; model?: string; provider?: string; thinking?: string; learned?: boolean } = {};
         try {
           const r = await runBot(bot.id, text, {
             userId: uid,
@@ -142,6 +145,7 @@ export async function POST(req: Request) {
               else if (ev.type === "result") {
                 if (live.steps && live.steps[ev.index]) live.steps = live.steps.map((s, x) => (x === ev.index ? { ...s, result: ev.result, ms: ev.ms } : s));
               } else if (ev.type === "repo_edit") live.edits = [...(live.edits || []), ev.edit];
+              else if (ev.type === "subbots") live.subBots = ev.subBots;
               persist(false);
               write(ev);
             },
@@ -161,7 +165,18 @@ export async function POST(req: Request) {
             status = "done";
             reply = reply || partial || "the run ended with no reply — tap retry.";
           }
-          result = { steps: r.steps, edits: r.edits || [], images: r.images || [], model: r.model, provider: r.provider, thinking: r.thinking || "", learned: Boolean(r.learned) };
+          result = {
+            steps: r.steps,
+            edits: r.edits || [],
+            images: r.images || [],
+            question: r.question || null,
+            subBots: r.subBots || [],
+            suggestions: r.suggestions || [],
+            model: r.model,
+            provider: r.provider,
+            thinking: r.thinking || "",
+            learned: Boolean(r.learned),
+          };
         } catch (e: any) {
           const stopped = ac.signal.aborted;
           const partial = (live.text || "").trim();
@@ -171,6 +186,9 @@ export async function POST(req: Request) {
         }
         const finalSteps = Array.isArray(result.steps) ? result.steps : live.steps || [];
         const finalEdits = Array.isArray(result.edits) ? result.edits : live.edits || [];
+        const finalSubBots = Array.isArray(result.subBots) ? result.subBots : live.subBots || [];
+        const finalSuggestions = Array.isArray(result.suggestions) ? result.suggestions : [];
+        const finalQuestion = result.question || null;
         const finalThinking = String(result.thinking || live.thinking || "");
         const failed = status === "error";
         // Save the finished turn to the user's chats, so it is there when they come back.
@@ -188,6 +206,9 @@ export async function POST(req: Request) {
                 steps: finalSteps,
                 edits: finalEdits,
                 images: result.images || [],
+                question: finalQuestion,
+                subBots: finalSubBots,
+                suggestions: finalSuggestions,
                 thinking: finalThinking || undefined,
                 error: failed || undefined,
                 text: reply,
@@ -204,6 +225,9 @@ export async function POST(req: Request) {
           steps: finalSteps,
           edits: finalEdits,
           images: result.images || [],
+          question: finalQuestion,
+          subBots: finalSubBots,
+          suggestions: finalSuggestions,
           model: result.model || "",
           provider: result.provider || "",
           error: errMsg,
@@ -218,6 +242,9 @@ export async function POST(req: Request) {
           steps: finalSteps,
           edits: finalEdits,
           images: result.images || [],
+          question: finalQuestion,
+          subBots: finalSubBots,
+          suggestions: finalSuggestions,
           model: result.model || "",
           provider: result.provider || "",
           learned: Boolean(result.learned),
@@ -274,7 +301,21 @@ export async function POST(req: Request) {
       effort: effortKey,
       history: past,
     });
-    return ok({ reply: r.reply, steps: r.steps, edits: r.edits || [], images: r.images, model: r.model, provider: r.provider, learned: Boolean(r.learned), thinking: r.thinking || "", error: r.error || undefined, bot: { id: r.bot.id, name: r.bot.name } });
+    return ok({
+      reply: r.reply,
+      steps: r.steps,
+      edits: r.edits || [],
+      images: r.images,
+      question: r.question || null,
+      subBots: r.subBots || [],
+      suggestions: r.suggestions || [],
+      model: r.model,
+      provider: r.provider,
+      learned: Boolean(r.learned),
+      thinking: r.thinking || "",
+      error: r.error || undefined,
+      bot: { id: r.bot.id, name: r.bot.name },
+    });
   } catch (e: any) {
     const msg = String(e?.message || "chat failed");
     if (msg === "bot not found") return bad("bot not found — make a bot first", 404);

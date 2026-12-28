@@ -2,6 +2,7 @@ import { ok } from "@/lib/api";
 import { currentUser } from "@/lib/auth";
 import { getSetting } from "@/lib/store";
 import { getAppearance, getAutoApprove, getProfile } from "@/lib/settings";
+import { getPlugins } from "@/lib/plugins";
 import { adminEnabled } from "@/lib/admin";
 import { spotifyConfigured } from "@/lib/spotify";
 import { botConfigured } from "@/lib/discord";
@@ -33,11 +34,12 @@ export async function GET() {
     },
   };
   if (!user) return ok(base);
-  const [gh, autoApprove, profile, appearance] = await Promise.all([
+  const [gh, autoApprove, profile, appearance, plugins] = await Promise.all([
     getSetting<{ login?: string; avatar?: string; kind?: string } | null>(user.id, "github", null),
     getAutoApprove(user.id),
     getProfile(user.id),
     getAppearance(user.id),
+    getPlugins(user.id),
   ]);
   return ok({
     ...base,
@@ -45,5 +47,6 @@ export async function GET() {
     autoApprove,
     profile,
     appearance,
+    plugins,
   });
 }

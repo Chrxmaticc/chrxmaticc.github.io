@@ -23,10 +23,19 @@ function cleanMessages(raw: unknown): any[] {
     }
     if (s.error) clean.error = true;
     if (typeof s.thinking === "string" && s.thinking) clean.thinking = s.thinking.slice(0, 60000);
-    for (const k of ["steps", "images", "files", "results", "edits"]) {
+    for (const k of ["steps", "images", "files", "results", "edits", "subBots", "suggestions"]) {
       if (Array.isArray(s[k])) clean[k] = s[k];
     }
-    if (!clean.text && !clean.steps?.length && !clean.results?.length && !clean.images?.length) continue;
+    if (s.question && typeof s.question === "object" && typeof s.question.question === "string") {
+      const q = s.question;
+      clean.question = {
+        id: String(q.id || "").slice(0, 80),
+        question: String(q.question).slice(0, 500),
+        choices: Array.isArray(q.choices) ? q.choices.map((c: any) => String(c).slice(0, 80)).slice(0, 6) : [],
+        allowCustom: q.allowCustom !== false,
+      };
+    }
+    if (!clean.text && !clean.steps?.length && !clean.results?.length && !clean.images?.length && !clean.question) continue;
     const size = JSON.stringify(clean).length;
     if (out.length && bytes + size > MAX_BYTES) break;
     bytes += size;

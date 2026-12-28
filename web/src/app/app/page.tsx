@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { MODE_LIST, MODEL_LIST } from "@/lib/personality";
 import { EFFORT_LIST, DEFAULT_EFFORT, type EffortKey } from "@/lib/effort";
+import type { AskQuestion } from "@/lib/plugin-meta";
 import { BotSigil, ChromedMark, Icon, type IconName } from "../icons";
 import {
   DEFAULT_APPEARANCE,
@@ -31,7 +32,7 @@ import {
   MemoryPanel,
   StatusStrip,
 } from "./admin-panels";
-import { AppsPanel, SettingsPanel2 } from "./settings-extra";
+import { AppsPanel, PluginsPanel, SettingsPanel2 } from "./settings-extra";
 import { lastAskFrom, useSavedChats } from "./saved-chats";
 import { HelpModal } from "./help-modal";
 import { LockScreen } from "./lock-screen";
@@ -113,6 +114,8 @@ export default function AppPage() {
   const [atBottom, setAtBottom] = useState(true);
   const [dismissPalette, setDismissPalette] = useState(false);
   const [lastAsk, setLastAsk] = useState<{ display: string; wire: string; files?: string[] } | null>(null);
+  const [answerText, setAnswerText] = useState("");
+  const [dismissedQuestion, setDismissedQuestion] = useState("");
 
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -178,6 +181,20 @@ export default function AppPage() {
 
   const bot = useMemo(() => bots.find((b) => b.id === activeBot) || bots[0] || null, [bots, activeBot]);
   const enabledBots = useMemo(() => bots.filter((b) => b.enabled !== false), [bots]);
+  // When the last finished bot message carries a question from the questions plugin, the composer becomes its answer menu.
+  const pendingQuestion = useMemo(() => {
+    if (busy) return null;
+    const last = messages[messages.length - 1];
+    if (!last || last.kind !== "bot" || last.pending || last.error || !last.question) return null;
+    const q = last.question;
+    const key = q.id || q.question;
+    if (dismissedQuestion === key) return null;
+    return q;
+  }, [busy, messages, dismissedQuestion]);
+  const pendingQuestionKey = pendingQuestion?.id || pendingQuestion?.question || "";
+  useEffect(() => {
+    setAnswerText("");
+  }, [pendingQuestionKey]);
 
   /** Stop watching the background job from this page (the job itself keeps running on the server). */
   const dropActiveJob = useCallback(() => {
@@ -212,7 +229,7 @@ export default function AppPage() {
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     const t = sp.get("tab");
-    const tabs: Tab[] = ["chat", "team", "bots", "approvals", "activity", "github", "email", "apps", "memory", "settings"];
+    const tabs: Tab[] = ["chat", "team", "bots", "approvals", "activity", "github", "email", "apps", "plugins", "memory", "settings"];
     if (t && tabs.includes(t as Tab)) setTab(t as Tab);
     const s = sp.get("spotify");
     if (s === "connected") notify("Spotify connected");
@@ -319,6 +336,8 @@ export default function AppPage() {
     setAttachments([]);
     setLastAsk(null);
     setDismissPalette(false);
+    setDismissedQuestion("");
+    setAnswerText("");
     setAtBottom(true);
     setBusy(false);
     setShowHelp(false);
@@ -340,6 +359,8 @@ export default function AppPage() {
     dropActiveJob();
     setMessages([]);
     setLastAsk(null);
+    setDismissedQuestion("");
+    setAnswerText("");
     setBusy(false);
     saved.reset();
     notify("chat cleared");
@@ -446,6 +467,7 @@ export default function AppPage() {
           thinking: String(j.thinking || "") || undefined,
           steps: Array.isArray(j.steps) && j.steps.length ? j.steps : last.steps,
           edits: Array.isArray(j.edits) && j.edits.length ? j.edits : last.edits,
+          subBots: Array.isArray(j.subBots) && j.subBots.length ? j.subBots : last.subBots,
         };
         return [...m.slice(0, -1), next];
       });
@@ -496,6 +518,9 @@ export default function AppPage() {
         steps: Array.isArray(j.steps) ? j.steps : [],
         edits: Array.isArray(j.edits) ? j.edits : [],
         images: Array.isArray(j.images) && j.images.length ? j.images : undefined,
+        question: j.question || null,
+        subBots: Array.isArray(j.subBots) && j.subBots.length ? j.subBots : undefined,
+        suggestions: Array.isArray(j.suggestions) && j.suggestions.length ? j.suggestions : undefined,
         thinking: String(j.thinking || "") || undefined,
         error: failed || undefined,
       };
@@ -569,6 +594,9 @@ export default function AppPage() {
         steps: Array.isArray(job.steps) ? job.steps : [],
         edits: Array.isArray(job.edits) ? job.edits : [],
         images: Array.isArray(job.images) && job.images.length ? job.images : undefined,
+        question: job.question || null,
+        subBots: Array.isArray(job.subBots) && job.subBots.length ? job.subBots : undefined,
+        suggestions: Array.isArray(job.suggestions) && job.suggestions.length ? job.suggestions : undefined,
         thinking: String(job.thinking || "") || undefined,
         error: failed || undefined,
       };
@@ -732,6 +760,9 @@ export default function AppPage() {
               edits = [...edits, ev.edit];
               patch((m) => ({ ...m, edits: [...edits] }));
             }
+          } else if (ev.type === "subbots") {
+            const list = Array.isArray(ev.subBots) ? ev.subBots : [];
+            patch((m) => ({ ...m, subBots: list }));
           } else if (ev.type === "done") {
             doneChatId = String(ev.chatId || "");
             finalMsg = {
@@ -744,6 +775,9 @@ export default function AppPage() {
               steps: Array.isArray(ev.steps) ? ev.steps : steps,
               edits: Array.isArray(ev.edits) ? ev.edits : edits,
               images: ev.images,
+              question: ev.question || null,
+              subBots: Array.isArray(ev.subBots) && ev.subBots.length ? ev.subBots : undefined,
+              suggestions: Array.isArray(ev.suggestions) && ev.suggestions.length ? ev.suggestions : undefined,
               thinking: String(ev.thinking || think || "") || undefined,
               error: Boolean(ev.error) && !ev.stopped ? true : undefined,
             };
@@ -936,6 +970,15 @@ export default function AppPage() {
     try { localStorage.setItem("chromed.effort", k); } catch {}
   }
 
+  /** Send the user's answer to a bot question from the composer answer menu. */
+  function sendAnswer(text: string) {
+    const answer = String(text || "").trim();
+    if (!answer || busy) return;
+    setAnswerText("");
+    setDismissedQuestion("");
+    ask({ display: answer, wire: answer, addUser: true, strategy: "single" });
+  }
+
   function send(textOverride?: string) {
     if (busy) return;
     if (textOverride === undefined) {
@@ -1109,6 +1152,7 @@ export default function AppPage() {
     { key: "github", label: "GitHub sync", icon: "gitBranch" },
     { key: "email", label: "Email", icon: "mail" },
     { key: "apps", label: "Apps", icon: "play" },
+    { key: "plugins", label: "Plugins", icon: "sparkles" },
     { key: "memory", label: "Memory", icon: "brain" },
     { key: "settings", label: "Settings", icon: "sliders" },
   ];
@@ -1203,6 +1247,7 @@ export default function AppPage() {
                       elapsed={elapsed}
                       canRegenerate={!busy && Boolean(lastAsk) && i === messages.length - 1 && !m.pending}
                       onRegenerate={regenerate}
+                      onAsk={!busy ? (text) => send(text) : undefined}
                     />
                   ))}
                   <div ref={chatEnd} />
@@ -1223,6 +1268,21 @@ export default function AppPage() {
                 onDragLeave={onDragLeave}
                 onDrop={onDrop}
               >
+                {pendingQuestion ? (
+                  <QuestionDock
+                    question={pendingQuestion}
+                    botName={bot?.name || "chromed"}
+                    value={answerText}
+                    onChange={setAnswerText}
+                    onPick={sendAnswer}
+                    onSubmit={() => sendAnswer(answerText)}
+                    onSkip={() => {
+                      setDismissedQuestion(pendingQuestion.id || pendingQuestion.question);
+                      setTimeout(() => taRef.current?.focus(), 30);
+                    }}
+                  />
+                ) : (
+                  <>
                 {paletteOpen && (
                   <Palette
                     slash={slashMatches}
@@ -1373,6 +1433,8 @@ export default function AppPage() {
                     <span className={`pol-dot ${autoRepo ? "auto" : ""}`} /> repo {autoRepo ? "auto" : "asks"}
                   </button>
                 </div>
+                  </>
+                )}
               </div>
             </div>
           </>
@@ -1393,6 +1455,7 @@ export default function AppPage() {
         {tab === "github" && <GithubPanel refreshStatus={refreshStatus} status={status} onRefresh={refreshBots} />}
         {tab === "email" && <EmailPanel status={status} refreshStatus={refreshStatus} />}
         {tab === "apps" && <AppsPanel status={status} />}
+        {tab === "plugins" && <PluginsPanel status={status} refreshStatus={refreshStatus} />}
         {tab === "memory" && <MemoryPanel />}
         {tab === "settings" && <SettingsPanel2 status={status} refreshStatus={refreshStatus} />}
       </div>
@@ -1421,6 +1484,68 @@ export default function AppPage() {
 
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
+  );
+}
+
+/* ── question dock (questions plugin) ─────────────────── */
+/** Replaces the chat box while the last bot message holds an unanswered question. */
+function QuestionDock({
+  question,
+  botName,
+  value,
+  onChange,
+  onPick,
+  onSubmit,
+  onSkip,
+}: {
+  question: AskQuestion;
+  botName: string;
+  value: string;
+  onChange: (v: string) => void;
+  onPick: (choice: string) => void;
+  onSubmit: () => void;
+  onSkip: () => void;
+}) {
+  return (
+    <form
+      className="question-dock"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (value.trim()) onSubmit();
+      }}
+    >
+      <div className="q-head">
+        <span className="q-tag"><Icon name="chat" size={13} /> {botName} is asking you</span>
+        <button type="button" className="q-skip" onClick={onSkip} title="Close this question and type something else">skip</button>
+      </div>
+      <div className="q-text">{question.question}</div>
+      {question.choices.length > 0 && (
+        <div className="q-choices" role="group" aria-label="Answer choices">
+          {question.choices.map((c, i) => (
+            <button type="button" key={c} className="q-choice" onClick={() => onPick(c)}>
+              <span className="q-num">{i + 1}</span>
+              <span>{c}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {question.allowCustom && (
+        <div className="q-custom">
+          <input
+            className="inp q-inp"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={question.choices.length ? "or type your own answer…" : "type your answer…"}
+            maxLength={2000}
+            autoFocus
+            aria-label="Your answer"
+          />
+          <button type="submit" className="send q-send" disabled={!value.trim()} title="Send answer" aria-label="Send answer">
+            <Icon name="arrowUp" size={18} strokeWidth={2.2} />
+          </button>
+        </div>
+      )}
+    </form>
   );
 }
 

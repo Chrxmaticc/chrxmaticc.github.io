@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Markdown } from "../md";
 import { BotSigil, Icon, type IconName } from "../icons";
 import { api, copyToClipboard, type Bot, type ChatMsg, type RepoEdit, type Step, type SubResult } from "./shared";
+import type { SubBotView } from "@/lib/plugin-meta";
 
 /* ── pick menu ────────────────────────────────────────── */
 
@@ -188,6 +189,54 @@ export function Images({ images }: { images?: string[] }) {
   );
 }
 
+/** Temporary helper bots spawned by the temp sub-bots plugin. */
+export function SubBotList({ list }: { list?: SubBotView[] }) {
+  if (!list?.length) return null;
+  return (
+    <div className="sub-bots">
+      {list.map((s) => {
+        const running = s.status === "running";
+        const bad = s.status === "error";
+        return (
+          <details key={s.id} className="sub-bot" open={!running}>
+            <summary className="h">
+              <span className="sb-av">{bad ? <Icon name="alert" size={14} /> : <BotSigil name={s.name} size={22} />}</span>
+              <span className="sb-name">{s.name || "helper"}</span>
+              {running ? <span className="tag">working</span> : bad ? <span className="tag">failed</span> : <span className="tag">temp</span>}
+              {s.model ? <span className="tag">{s.model.split("/").pop()}</span> : null}
+              {s.task ? <span className="task" title={s.task}><i>—</i> {s.task}</span> : <span className="task" />}
+            </summary>
+            <div className="bd">
+              {running ? (
+                <span className="dim"><span className="thinking"><i /><i /><i /></span> helper is working on its part…</span>
+              ) : bad ? (
+                <span className="err"><Icon name="alert" size={13} /> {s.error || "helper failed"}</span>
+              ) : (
+                <Markdown text={s.reply || ""} />
+              )}
+              {s.steps && s.steps.length > 0 ? <Steps steps={s.steps} /> : null}
+            </div>
+          </details>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Clickable next prompts from the follow-up chips plugin. */
+export function SuggestionChips({ items, onPick }: { items?: string[]; onPick?: (text: string) => void }) {
+  if (!items?.length) return null;
+  return (
+    <div className="suggest-row">
+      {items.map((s) => (
+        <button key={s} type="button" className="suggest-chip" disabled={!onPick} onClick={() => onPick?.(s)} title="Send this follow-up">
+          {s} <Icon name="arrowUp" size={12} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /* Thumbs up trains the AI (it reuses the liked answer and learns the style).
    Thumbs down asks for a short note about what was wrong. */
 function FeedbackBar({
@@ -309,11 +358,14 @@ export function MessageView({
   elapsed,
   canRegenerate,
   onRegenerate,
+  onAsk,
 }: {
   m: ChatMsg;
   elapsed: number;
   canRegenerate?: boolean;
   onRegenerate?: () => void;
+  /** Send a suggestion chip as the next user message. */
+  onAsk?: (text: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -424,7 +476,8 @@ export function MessageView({
             ) : null}
             {m.steps && m.steps.length > 0 ? <Steps steps={m.steps} open live /> : null}
             {m.edits && m.edits.length > 0 ? <EditDiffs edits={m.edits} /> : null}
-            {!m.text && !m.thinking && !(m.steps && m.steps.length) ? (
+            {m.subBots && m.subBots.length > 0 ? <SubBotList list={m.subBots} /> : null}
+            {!m.text && !m.thinking && !(m.steps && m.steps.length) && !(m.subBots && m.subBots.length) ? (
               <div className="bub">
                 <span className="thinking"><i /><i /><i /></span>
                 <span className="dim thinking-txt">thinking{elapsed > 0.3 ? ` · ${elapsed.toFixed(1)}s` : "…"}</span>
@@ -448,6 +501,8 @@ export function MessageView({
         {!m.pending && <Images images={m.images} />}
         {!m.pending && <Steps steps={m.steps || []} />}
         {!m.pending && <EditDiffs edits={m.edits} />}
+        {!m.pending && <SubBotList list={m.subBots} />}
+        {!m.pending && <SuggestionChips items={m.suggestions} onPick={onAsk} />}
         {!m.pending && (m.text || m.images?.length) && (
           <div className="msg-actions">
             {m.text && (

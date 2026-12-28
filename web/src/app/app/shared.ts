@@ -1,8 +1,9 @@
 // Shared types, constants and small helpers for the Chromed app UI.
 
 import type { IconName } from "../icons";
+import type { AskQuestion, SubBotView } from "@/lib/plugin-meta";
 
-export type Tab = "chat" | "team" | "bots" | "approvals" | "activity" | "github" | "email" | "apps" | "memory" | "settings";
+export type Tab = "chat" | "team" | "bots" | "approvals" | "activity" | "github" | "email" | "apps" | "plugins" | "memory" | "settings";
 export type Strategy = "single" | "parallel" | "team";
 
 export type ThemeKey = "white" | "black" | "mono" | "red" | "blue" | "green" | "purple" | "orange";
@@ -100,6 +101,12 @@ export interface ChatMsg {
   images?: string[];
   files?: string[];
   results?: SubResult[];
+  /** A question from the ask_user plugin; the composer shows its answer menu. */
+  question?: AskQuestion | null;
+  /** Temporary helper bots from the spawn_sub_bots plugin. */
+  subBots?: SubBotView[];
+  /** Suggested next prompts from the follow-up chips plugin. */
+  suggestions?: string[];
   error?: boolean;
   pending?: boolean;
   /** What the model was thinking while it worked (streamed live). */
@@ -138,6 +145,8 @@ export const TOOL_LABELS: Record<string, string> = {
   spotify: "Spotify music control",
   discord: "Discord bot control",
   repo_tree: "list repo files",
+  ask_user: "ask you a question",
+  spawn_sub_bots: "spawn temp sub-bots",
   repo_read_file: "read repo files",
   repo_write_file: "write files + commit",
   repo_list_commits: "see commits",
