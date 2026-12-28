@@ -382,7 +382,7 @@ export function PluginsPanel({ status, refreshStatus }: { status: any; refreshSt
   const onCount = PLUGIN_LIST.filter((p) => plugins[p.key]).length;
 
   return (
-    <div className="page">
+    <div className="page plugins-page">
       <div className="page-inner">
         <h2>Plugins</h2>
         <p className="lead">Addons for your bots. Toggle one on or off; changes apply to the next message. Everything here works inside chat and in team mode.</p>
@@ -390,6 +390,11 @@ export function PluginsPanel({ status, refreshStatus }: { status: any; refreshSt
         <div className="card settings-card plugins-card">
           <h3><Icon name="sparkles" size={17} /> addons <span className="tag">{onCount}/{PLUGIN_LIST.length} on</span></h3>
           <div className="desc">Plugins add tools and UI to the bots on your account. They are off or on for every bot at once, and each one is enforced on the server.</div>
+          {!status?.features?.browser && (
+            <div className="setting-msg err" style={{ marginBottom: 10 }}>
+              <Icon name="alert" size={14} /> Browser control needs a key on Vercel: add BROWSER_USE_API_KEY (or BROWSERBASE_API_KEY or HYPERBROWSER_API_KEY), then redeploy.
+            </div>
+          )}
           {PLUGIN_LIST.map((p) => {
             const on = Boolean(plugins[p.key]);
             return (
@@ -418,7 +423,9 @@ export function PluginsPanel({ status, refreshStatus }: { status: any; refreshSt
             <br /><br />
             <b>Follow-up chips:</b> after a reply, tap one of the suggested next prompts under the message to send it right away.
             <br /><br />
-            <b>Auto memory:</b> bots save lasting facts with the remember tool; see them in Memory. <b>Safe mode:</b> blocks side effects and shell tools for advice-only chats.
+            <b>Browser control:</b> bots call <span className="mono">browser_task</span> to drive their own cloud browser: open any site, click, type, scroll, fill forms and report back. It does not use your personal logins. You can also type <span className="mono">/browser</span> in chat. This needs a browser provider key on Vercel.
+            <br /><br />
+            <b>Auto memory:</b> bots save lasting facts with the remember tool; see them in Memory. <b>Safe mode:</b> blocks side effects, shell tools and browser control for advice-only chats.
           </div>
         </div>
 

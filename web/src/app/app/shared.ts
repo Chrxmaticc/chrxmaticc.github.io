@@ -127,6 +127,7 @@ export const FEATURES = [
   { key: "emailInbound", label: "Read email (inbound)" },
   { key: "spotify", label: "Spotify app control" },
   { key: "discord", label: "Discord bot bridge" },
+  { key: "browser", label: "Browser control" },
   { key: "database", label: "Postgres save" },
   { key: "cron", label: "Cron jobs" },
   { key: "admin", label: "Admin panel (ADMIN_PASSWORD)" },
@@ -135,6 +136,8 @@ export const FEATURES = [
 export const TOOL_LABELS: Record<string, string> = {
   web_search: "web search",
   fetch_url: "read a page",
+  browser_task: "drive a real browser",
+  browser_status: "check browser task",
   clone_website: "clone a website",
   find_site_repo: "find a site's GitHub repo",
   http_request: "HTTP requests",
@@ -157,7 +160,7 @@ export const TOOL_LABELS: Record<string, string> = {
   remember: "remember facts",
   delegate_task: "hand work to another bot",
 };
-export const DEFAULT_TOOLS = ["web_search", "fetch_url", "generate_image", "run_terminal", "run_code", "calculator", "http_request", "spotify", "discord", "repo_tree", "repo_read_file", "remember"];
+export const DEFAULT_TOOLS = ["web_search", "fetch_url", "browser_task", "browser_status", "generate_image", "run_terminal", "run_code", "calculator", "http_request", "spotify", "discord", "repo_tree", "repo_read_file", "remember"];
 
 export const STRATEGY_OPTIONS = [
   { value: "single", label: "One bot", blurb: "just the active bot answers" },
@@ -172,6 +175,7 @@ export const SLASH: { cmd: string; hint: string; icon: IconName; usage: string }
   { cmd: "/terminal", hint: "run shell commands on the server", icon: "terminal", usage: "/terminal ls -la && uname -a" },
   { cmd: "/music", hint: "control your Spotify (play, pause, skip)", icon: "play", usage: "/music play daft punk" },
   { cmd: "/discord", hint: "check a Discord server or DM someone", icon: "chat", usage: "/discord check out https://discord.gg/xxxx" },
+  { cmd: "/browser", hint: "drive a real browser to use a website", icon: "globe", usage: "/browser go to news.ycombinator.com and list the top 5 posts" },
   { cmd: "/team", hint: "planner splits the job, bots merge answers", icon: "users", usage: "/team audit my repo and draft a release email" },
   { cmd: "/parallel", hint: "every bot answers at once", icon: "layers", usage: "/parallel roast my latest commit" },
   { cmd: "/mode", hint: "override the mode", icon: "zap", usage: "/mode insane" },

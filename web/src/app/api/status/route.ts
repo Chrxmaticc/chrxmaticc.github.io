@@ -6,6 +6,7 @@ import { getPlugins } from "@/lib/plugins";
 import { adminEnabled } from "@/lib/admin";
 import { spotifyConfigured } from "@/lib/spotify";
 import { botConfigured } from "@/lib/discord";
+import { browserConfigured, browserProvider } from "@/lib/browser";
 import { isFineGrainedPat } from "@/lib/github";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +31,8 @@ export async function GET() {
       cron: true,
       spotify: spotifyConfigured(),
       discord: botConfigured(),
+      browser: browserConfigured(),
+      browserProvider: browserProvider() || "",
       admin: adminEnabled(),
     },
   };

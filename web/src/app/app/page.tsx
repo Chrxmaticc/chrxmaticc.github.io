@@ -956,6 +956,7 @@ export default function AppPage() {
     else if (cmd === "/repo") prompt = `look at my connected github repo and do this: ${args}`;
     else if (cmd === "/terminal") prompt = `run this in the terminal with the run_terminal tool and show me the output:\n${args}`;
     else if (cmd === "/music") prompt = `use the spotify tool to do this: ${args}`;
+    else if (cmd === "/browser") prompt = `use the browser_task tool to do this in a real browser: ${args}`;
     else if (cmd === "/team") nextStrategy = "team";
     else if (cmd === "/parallel") nextStrategy = "parallel";
     setInput("");
@@ -1219,7 +1220,7 @@ export default function AppPage() {
                     <div className="chat-hero">
                       <div className="chat-hero-mark"><ChromedMark size={62} /></div>
                       <h1>yo. it&apos;s <em>chromed</em>.</h1>
-                      <p>ask anything. it has web search, your github, email, images, and a whole team of bots that work at the same time. free, no tiers, no limits. beta — stuff might break.</p>
+                      <p>ask anything. it can drive a real browser, search the web, use your github, email, images, and a whole team of bots that work at the same time. free, no tiers, no limits. beta — stuff might break.</p>
                       <div className="chips">
                         {([
                           { icon: "terminal", text: "explain how dave protocol works in voice chat" },

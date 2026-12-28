@@ -8,6 +8,7 @@ import * as ghApi from "./github";
 import { lineDiff } from "./diff";
 import { sendEmail, recentEmail } from "./email";
 import { webSearch, fetchUrl, isBlockedHost } from "./search";
+import { browserProvider, browserProviderLabel, startBrowserTask, waitForBrowserTask, parseBrowserRunId } from "./browser";
 import { imageUrl } from "./ai";
 import { col, get, insert, update, getSetting, setSetting } from "./store";
 import { spotifyControl, type SpotifyAction } from "./spotify";
@@ -27,6 +28,8 @@ export interface ToolCtx {
   allow?: string[];
   /** auto-approve flags from Settings */
   autoApprove?: { email?: boolean; repo?: boolean };
+  /** Aborts when the user presses stop. */
+  signal?: AbortSignal;
 }
 
 type Handler = (args: any, ctx: ToolCtx) => Promise<any>;
@@ -134,6 +137,107 @@ const TOOLS: Tool[] = [
     ),
     async run(args) {
       return fetchUrl(String(args.url || ""), Number(args.max_chars) || 8000);
+    },
+  },
+  {
+    name: "browser_task",
+    description:
+      "Drive a real cloud browser to use a website like a person: open any URL, search, click, type, scroll, fill forms and read the page, then report the result. " +
+      "Use this when the user wants something DONE on a website, not just read. Give one clear natural-language task with the full URL and every detail it needs (for example: 'Go to https://example.com, search for X, open the first result and tell me the price'). " +
+      "The browser runs in its own fresh profile and is not signed in as the user and has no saved passwords or cards. Never enter passwords, API keys or payment details; if a task needs a login, tell the user to do that step or use Apps instead. " +
+      "For simply reading one page, use fetch_url instead (faster). This tool waits up to wait_seconds (default 60, max 150) for the task to finish. If it returns status 'running', call browser_status with its run_id until it is completed. Never say a browser action worked unless the result says status 'completed'.",
+    parameters: obj(
+      {
+        task: { type: "string", description: "complete natural-language task for the browser, including the site URL" },
+        wait_seconds: { type: "number", description: "optional seconds to wait for the result (4-150, default 60)" },
+      },
+      ["task"]
+    ),
+    async run(args, ctx) {
+      const task = String(args.task || "").trim().slice(0, 2000);
+      if (!task) return { error: "missing task" };
+      const provider = browserProvider();
+      if (!provider) {
+        return {
+          error:
+            "browser control is not set up on this server yet. Tell the user to add BROWSER_USE_API_KEY (or BROWSERBASE_API_KEY or HYPERBROWSER_API_KEY) on Vercel, then redeploy.",
+        };
+      }
+      const started = await startBrowserTask(task, provider);
+      if (!started.ok) return { error: started.error };
+      const runId = `${started.provider}:${started.runId}`;
+      const waitMs = Math.min(150000, Math.max(4000, Number(args.wait_seconds) * 1000 || 60000));
+      const state = await waitForBrowserTask(started.provider, started.runId, waitMs, ctx.signal);
+      const liveUrl = state.liveUrl || started.liveUrl;
+      if (state.done) {
+        if (state.error) {
+          return {
+            status: "error",
+            provider: browserProviderLabel(started.provider),
+            run_id: runId,
+            error: state.error,
+            ...(liveUrl ? { live_url: liveUrl } : {}),
+            note: "the browser task did not finish. Tell the user what failed. Do not claim it worked.",
+          };
+        }
+        return {
+          status: "completed",
+          provider: browserProviderLabel(started.provider),
+          run_id: runId,
+          result: String(state.result || "").slice(0, 12000),
+          ...(liveUrl ? { live_url: liveUrl } : {}),
+        };
+      }
+      return {
+        status: "running",
+        provider: browserProviderLabel(started.provider),
+        run_id: runId,
+        ...(liveUrl ? { live_url: liveUrl } : {}),
+        note: `the browser is still working on the task. Call browser_status with run_id "${runId}" to wait for the completed result before you answer. Do not say it failed or finished yet.`,
+      };
+    },
+  },
+  {
+    name: "browser_status",
+    description:
+      "Check a browser task started by browser_task. Pass its run_id (for example 'browser-use:abc-123') and optionally wait_seconds (default 60, max 150). Returns status 'running' or 'completed' with the result. Call this until the task is completed before you give the final answer.",
+    parameters: obj(
+      {
+        run_id: { type: "string", description: "run_id returned by browser_task" },
+        wait_seconds: { type: "number", description: "optional seconds to wait for the result (4-150, default 60)" },
+      },
+      ["run_id"]
+    ),
+    async run(args, ctx) {
+      const parsed = parseBrowserRunId(String(args.run_id || ""));
+      if (!parsed) return { error: "bad run_id. use the exact run_id from browser_task (like browser-use:abc or browserbase:abc or hyperbrowser:abc)." };
+      const waitMs = Math.min(150000, Math.max(4000, Number(args.wait_seconds) * 1000 || 60000));
+      const state = await waitForBrowserTask(parsed.provider, parsed.runId, waitMs, ctx.signal);
+      const runId = `${parsed.provider}:${parsed.runId}`;
+      if (state.done) {
+        if (state.error) {
+          return {
+            status: "error",
+            provider: browserProviderLabel(parsed.provider),
+            run_id: runId,
+            error: state.error,
+            note: "the browser task did not finish. Tell the user what failed. Do not claim it worked.",
+          };
+        }
+        return {
+          status: "completed",
+          provider: browserProviderLabel(parsed.provider),
+          run_id: runId,
+          result: String(state.result || "").slice(0, 12000),
+          ...(state.liveUrl ? { live_url: state.liveUrl } : {}),
+        };
+      }
+      return {
+        status: "running",
+        provider: browserProviderLabel(parsed.provider),
+        run_id: runId,
+        note: "the browser is still working. Call browser_status again with the same run_id, or tell the user it is still running and give the run_id.",
+      };
     },
   },
   {
@@ -696,7 +800,7 @@ const TOOLS: Tool[] = [
 export const ALL_TOOL_NAMES = TOOLS.map((t) => t.name);
 
 /** Tools a new bot gets unless the user changes them. */
-export const DEFAULT_TOOL_NAMES = ["web_search", "fetch_url", "generate_image", "run_terminal", "run_code", "calculator", "http_request", "spotify", "discord", "repo_tree", "repo_read_file", "remember"];
+export const DEFAULT_TOOL_NAMES = ["web_search", "fetch_url", "browser_task", "browser_status", "generate_image", "run_terminal", "run_code", "calculator", "http_request", "spotify", "discord", "repo_tree", "repo_read_file", "remember"];
 
 export function toolDefs(names: string[]): ToolDef[] {
   return TOOLS.filter((t) => names.includes(t.name)).map((t) => ({

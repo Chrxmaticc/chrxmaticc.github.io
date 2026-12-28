@@ -1,7 +1,7 @@
 // Plugin metadata shared by the server and the Chromed app UI.
 // Keep this file free of Node imports so the client can use it too.
 
-export type PluginKey = "questions" | "subbots" | "followups" | "automemory" | "readonly";
+export type PluginKey = "questions" | "subbots" | "followups" | "browser" | "automemory" | "readonly";
 
 export interface PluginConf {
   key: PluginKey;
@@ -45,6 +45,16 @@ export const PLUGIN_LIST: PluginConf[] = [
     defaultOn: false,
   },
   {
+    key: "browser",
+    name: "Browser control",
+    tag: "browse",
+    icon: "globe",
+    blurb: "drive a real browser on any website",
+    detail:
+      "Adds browser_task and browser_status. A cloud browser opens sites, clicks, types, scrolls, fills forms and reads pages for the task you give it. It uses its own fresh browser, not your personal logins. Needs BROWSER_USE_API_KEY, BROWSERBASE_API_KEY or HYPERBROWSER_API_KEY on Vercel.",
+    defaultOn: true,
+  },
+  {
     key: "automemory",
     name: "Auto memory",
     tag: "learn",
@@ -61,7 +71,7 @@ export const PLUGIN_LIST: PluginConf[] = [
     icon: "shield",
     blurb: "blocks side effects and shell tools",
     detail:
-      "Blocks repo commits, issues, email, terminal, code, HTTP requests, Spotify controls and Discord changes. Bots can still read, search, fetch pages, make images and answer. Use it when you only want advice.",
+      "Blocks repo commits, issues, email, terminal, code, HTTP requests, browser control, Spotify controls and Discord changes. Bots can still read, search, fetch pages, make images and answer. Use it when you only want advice.",
     defaultOn: false,
   },
 ];

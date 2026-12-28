@@ -35,6 +35,7 @@ import { effortFor, type EffortKey } from "./effort";
 import type { RepoEdit } from "./diff";
 import { repoContext } from "./repocontext";
 import { fixToolCall, toPlainMessages, fileReply } from "./aifix";
+import { browserConfigured, browserProviderLabel, browserProvider } from "./browser";
 import {
   getPlugins,
   pluginPrompt,
@@ -188,9 +189,14 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
   const subBotsEnabled = plugins.subbots && !isTemp;
   const followupsEnabled = plugins.followups && !isTemp;
   const autoMemoryEnabled = plugins.automemory && !isTemp;
+  const browserEnabled = plugins.browser && browserConfigured();
   const readOnly = plugins.readonly;
   // Always-on tools (repo writes still wait for approval unless auto-approve is on).
-  const baseAllow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file", "send_email", "list_email"])];
+  let baseAllow = [...new Set([...(bot.tools?.length ? bot.tools : [...DEFAULT_TOOL_NAMES]), "discord", "clone_website", "find_site_repo", "repo_write_file", "send_email", "list_email"])];
+  // Browser tools follow the Browser control plugin and need a provider key on the server.
+  baseAllow = browserEnabled
+    ? [...new Set([...baseAllow, "browser_task", "browser_status"])]
+    : baseAllow.filter((t) => t !== "browser_task" && t !== "browser_status");
   if (autoMemoryEnabled) baseAllow.push("remember");
   const allow = readOnly ? [...new Set(baseAllow)].filter((t) => !READONLY_BLOCKED.has(t)) : [...new Set(baseAllow)];
   // Attached file text is context, not the ask: check the words the user typed without the attached-files block.
@@ -228,10 +234,15 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     email: process.env.EMAIL_INBOUND_ADDRESS || undefined,
     extra: [
       eff.prompt,
-      pluginPrompt({ ...plugins, questions: askEnabled, subbots: subBotsEnabled, automemory: autoMemoryEnabled }),
+      pluginPrompt({ ...plugins, questions: askEnabled, subbots: subBotsEnabled, browser: browserEnabled, automemory: autoMemoryEnabled }),
       nameLine,
       learnNote,
       repoNote,
+      browserEnabled
+        ? `You can drive a real cloud browser (${browserProviderLabel(browserProvider()!)}) with browser_task. Use it when the user asks you to go to a website and DO something: click, type, search, fill a form, scroll, check a page. Put the whole goal, URL and details in one clear browser_task task. It is a separate fresh browser with no logins or saved cards: never enter secrets or payment details. If it says status 'running', call browser_status with its run_id until it says 'completed' or an error. Never claim it worked unless status is 'completed'. For simply reading one page, use fetch_url.`
+        : plugins.browser && !isTemp
+          ? "Browser control is on in Plugins, but this server has no browser provider key yet. If the user asks you to use or click a website, tell them to add BROWSER_USE_API_KEY (or BROWSERBASE_API_KEY or HYPERBROWSER_API_KEY) on Vercel, then redeploy. Never pretend you clicked or used the site without the tool."
+          : "",
       "You can control the user's Spotify with the spotify tool (status, play, pause, next, previous, play_query, search) when it is connected.",
       "The user's Discord bot is connected through the discord tool as their linked Discord account. If they share a Discord invite link (like \"hey, check out https://discord.gg/...\") or ask you to look at a server, call discord with action 'check' and the invite. The bot must already be in that server. If check says bot_in_server is false, give the user the add_bot_url so they can add the bot, then ask them to try again. Use 'overview', 'channels', 'roles', 'members', 'read_messages' or 'my_servers' to look around. After you look at a server, follow-up orders like \"now make a channel called bot-test\" use that same server automatically, so you can leave invite/server out. Use the server change actions (send_message, create_channel, edit_channel, move_channel, delete_channel, set_channel_permissions, create_role, edit_role, delete_role, assign_role, moderate_member, set_nickname, edit_server, create_invite, create_thread, purge_messages) only when the user asks for that change; they run only when the linked account is an administrator or the owner of that server. If a result says not_admin, tell the user they need the Administrator role in that server.",
       "To message someone on Discord (for example \"dm me and say hi\"), use the discord tool with action 'dm' and target 'me', and write a natural human message in message: short, casual, in character. If a result has ok:false, tell the user the message it gives. Never claim a Discord action worked unless the result says ok:true.",
@@ -266,6 +277,7 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
     userId,
     allow,
     autoApprove,
+    signal: opts.signal,
   };
   const tools = [
     ...toolDefs(allow),
@@ -580,6 +592,11 @@ export async function runBot(botId: string, userText: string, opts: { userId: st
           extraSteps += 2;
         }
         const want = Math.min(278000, Date.now() - startedAt + 60000);
+        if (want > budgetMs) budgetMs = want;
+      }
+      // A real browser task can take a while: after one browser call, keep enough time to read its result and reply.
+      if (steps.some((s) => s.tool === "browser_task" || s.tool === "browser_status")) {
+        const want = Math.min(280000, Date.now() - startedAt + 60000);
         if (want > budgetMs) budgetMs = want;
       }
       if (timeLeft() < 5000) break;

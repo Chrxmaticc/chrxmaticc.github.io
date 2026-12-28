@@ -202,6 +202,8 @@ export const READONLY_BLOCKED = new Set([
   "run_terminal",
   "run_code",
   "http_request",
+  "browser_task",
+  "browser_status",
   "spotify",
 ]);
 
@@ -234,6 +236,11 @@ export function pluginPrompt(plugins: PluginState): string {
       "Plugin 'temp sub-bots' is ON: you can call spawn_sub_bots with 1-4 self-contained tasks. It creates temporary helper bots, runs them in parallel, and deletes them after they report back. Use it only when a job really splits into independent parts that benefit from parallel work. Do not use it for one simple question. Helpers cannot see this chat and cannot ask the user anything, so put all needed context in each task. Merge their findings into your own final answer in your own voice; never paste raw helper JSON."
     );
   }
+  if (plugins.browser) {
+    lines.push(
+      "Plugin 'browser' is ON: you can drive a real cloud browser with browser_task. Use it when the user asks you to go to a website and do something (click, type, search, fill a form, scroll, check a page). Put the full goal, site URL and all details in one clear task. It runs in its own fresh browser with no saved logins, passwords or cards: never enter secrets or payment details. If browser_task returns status 'running', call browser_status with its run_id until it returns 'completed' or an error. Never claim a browser action worked unless the result says status 'completed'. For simply reading one page, fetch_url is faster."
+    );
+  }
   if (plugins.automemory) {
     lines.push(
       "Plugin 'auto memory' is ON: when the user shares a lasting preference, identity detail or project fact that will matter in later chats, call remember with one short fact. Never save passwords, tokens, keys, secrets or one-off details."
@@ -241,7 +248,7 @@ export function pluginPrompt(plugins: PluginState): string {
   }
   if (plugins.readonly) {
     lines.push(
-      "Plugin 'safe mode' is ON: you cannot commit repo files, open issues, send email, run terminal or code, make HTTP requests, control Spotify or change Discord. Do not try those tools. Answer with advice and use read-only tools only; if the user wants a blocked action, say to turn off Safe mode in Plugins first."
+      "Plugin 'safe mode' is ON: you cannot commit repo files, open issues, send email, run terminal or code, make HTTP requests, drive the browser, control Spotify or change Discord. Do not try those tools. Answer with advice and use read-only tools only; if the user wants a blocked action, say to turn off Safe mode in Plugins first."
     );
   }
   return lines.join("\n");
