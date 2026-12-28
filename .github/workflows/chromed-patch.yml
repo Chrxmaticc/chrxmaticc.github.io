@@ -1,0 +1,28 @@
+name: chromed-patch
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply plugin patch
+        run: |
+          cat .chromed-p/p* > /tmp/plugins.patch.gz
+          md5sum /tmp/plugins.patch.gz
+          gzip -dc /tmp/plugins.patch.gz > /tmp/plugins.patch
+          md5sum /tmp/plugins.patch
+          git apply --check /tmp/plugins.patch
+          git apply /tmp/plugins.patch
+          test -f web/src/lib/plugins.ts
+      - name: Commit as Chrxmaticc
+        run: |
+          git config user.name "Chrxmaticc"
+          git config user.email "chrxmaticc@users.noreply.github.com"
+          git add -A web
+          git commit -m "add toggleable plugins: questions answer dock, temporary sub-bots, follow-up chips, auto memory, safe mode"
+          git push
