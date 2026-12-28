@@ -4,6 +4,7 @@ import "./extra.css";
 import "./polish.css";
 import "./theme.css";
 import "./ultracode.css";
+import "./fresh.css";
 import { ModeToggle } from "./mode-toggle";
 
 export const metadata: Metadata = {
@@ -12,8 +13,8 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#050505",
-  colorScheme: "dark light",
+  themeColor: "#f6f4ef",
+  colorScheme: "light dark",
   width: "device-width",
   initialScale: 1,
 };

@@ -505,7 +505,7 @@ export default function LandingPage() {
           <a href="/index.html">old site</a>
           <a href="https://github.com/Chrxmaticc" target="_blank" rel="noreferrer">github</a>
         </div>
-        <span className="land-foot-note">strict monochrome · svg only · built by chrxmaticc</span>
+        <span className="land-foot-note">warm light · svg only · built by chrxmaticc</span>
       </footer>
     </div>
   );

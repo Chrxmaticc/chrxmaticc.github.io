@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 type Mode = "dark" | "light";
@@ -21,24 +21,26 @@ const FAB: React.CSSProperties = {
   color: "var(--text)",
   font: "600 12px/1 var(--sans)",
   cursor: "pointer",
-  boxShadow: "0 14px 34px -18px rgba(0, 0, 0, 0.55)",
+  boxShadow: "0 10px 26px -14px rgba(48, 40, 30, 0.35)",
 };
 
 /** Floating light/dark switch. Saves the choice in this browser and sets data-mode on the app shell. */
 export function ModeToggle() {
-  const [mode, setMode] = useState<Mode>("dark");
+  const [mode, setMode] = useState<Mode>("light");
+  const modeRef = useRef<Mode>("light");
   const [host, setHost] = useState<Element | null>(null);
 
   useEffect(() => {
-    let cur: Mode = "dark";
+    let cur: Mode = "light";
     try {
       const v = localStorage.getItem("chromed.mode");
       if (v === "light" || v === "dark") cur = v;
     } catch {}
+    modeRef.current = cur;
     setMode(cur);
     const apply = () => {
       const app = document.querySelector(".app");
-      if (app) app.setAttribute("data-mode", cur);
+      if (app) app.setAttribute("data-mode", modeRef.current);
       setHost((prev) => (prev === app ? prev : app));
     };
     apply();
@@ -49,6 +51,7 @@ export function ModeToggle() {
 
   function toggle() {
     const next: Mode = mode === "light" ? "dark" : "light";
+    modeRef.current = next;
     setMode(next);
     try {
       localStorage.setItem("chromed.mode", next);
@@ -61,6 +64,7 @@ export function ModeToggle() {
   return createPortal(
     <button
       type="button"
+      className="mode-fab"
       style={FAB}
       onClick={toggle}
       title={mode === "light" ? "Switch to dark mode" : "Switch to light mode"}
