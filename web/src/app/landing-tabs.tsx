@@ -12,27 +12,23 @@ const TABS: { key: TabKey; label: string; icon: IconName }[] = [
   { key: "tools", label: "Tools", icon: "terminal" },
 ];
 
-const COPY: Record<TabKey, { eyebrow: string; title: string; text: string; points: string[] }> = {
+const COPY: Record<TabKey, { title: string; text: string; points: string[] }> = {
   team: {
-    eyebrow: "team mode",
     title: "One prompt. A whole squad.",
     text: "Run every bot on the same question, or let a planner split the job, hand each part to the right bot, and merge it back into one clean answer.",
     points: ["Up to six bots at once", "All at once or split + merge", "Switch strategy from the chat dock"],
   },
   github: {
-    eyebrow: "github sync",
     title: "Your repo, in the loop.",
     text: "Bots list files, read code, follow commits, open issues, and ship changes. Connect a fine-grained token and pick the repos they can touch.",
     points: ["Fine-grained tokens only", "Read files and write commits", "Every commit can wait for approval"],
   },
   approvals: {
-    eyebrow: "approvals",
     title: "You hold the trigger.",
     text: "Email and repo changes wait in Approvals until you press yes. Trust a bot? Flip auto-approve for email or repo writes in Settings.",
     points: ["Approve or deny each action", "Auto-approve per tool", "Full audit trail in Activity"],
   },
   tools: {
-    eyebrow: "the toolkit",
     title: "Every tool, no leash.",
     text: "Tick the tools each bot can touch. Nothing else is reachable. Search the web, drive a browser, run code, make images, and more.",
     points: ["21 tools on tap", "Per-bot tool switches", "Sandboxed shell with a time limit"],
@@ -184,7 +180,6 @@ export function LandingTabs() {
       </div>
       <div className="toolkit-panel" role="tabpanel">
         <div className="toolkit-copy">
-          <span className="toolkit-eyebrow">{copy.eyebrow}</span>
           <h3>{copy.title}</h3>
           <p>{copy.text}</p>
           <ul>

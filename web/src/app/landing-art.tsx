@@ -1,61 +1,47 @@
 import { BotSigil, ChromedMark, Icon } from "./icons";
 
-/** Glowing product stage for the hero. All static; no loops or hover tricks. */
+/** Flat product window for the hero. All static; no loops or hover tricks. */
 export function HeroStage() {
   return (
-    <div className="hero-stage" aria-label="chromed workspace preview">
-      <div className="stage-aura a1" aria-hidden="true" />
-      <div className="stage-aura a2" aria-hidden="true" />
-      <svg className="stage-lines" viewBox="0 0 600 600" aria-hidden="true">
-        <defs>
-          <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#ffe6a3" stopOpacity=".95" />
-            <stop offset=".55" stopColor="#f5c453" stopOpacity=".55" />
-            <stop offset="1" stopColor="#b8861f" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <circle cx="420" cy="260" r="190" fill="none" stroke="url(#lg1)" strokeOpacity=".34" />
-        <circle cx="420" cy="260" r="255" fill="none" stroke="url(#lg1)" strokeOpacity=".2" strokeDasharray="2 9" />
-        <circle cx="420" cy="260" r="320" fill="none" stroke="url(#lg1)" strokeOpacity=".1" />
-      </svg>
-
-      <div className="stage-window">
-        <div className="win-bar">
-          <span className="win-brand">
-            <ChromedMark size={22} />
-            chromed
-          </span>
-          <span className="win-tag">team mode</span>
-          <span className="win-live"><i /> live</span>
-          <span className="win-bar-icons" aria-hidden="true">
-            <Icon name="search" size={14} />
-            <Icon name="sliders" size={14} />
-          </span>
-        </div>
-        <div className="win-body">
-          <div className="win-user">
-            <span className="win-user-label">you</span>
+    <div className="hero-window" aria-label="chromed workspace preview">
+      <div className="hw-bar">
+        <span className="hw-brand">
+          <ChromedMark size={20} />
+          chromed
+        </span>
+        <span className="hw-pill">team mode</span>
+        <span className="hw-live"><i /> live</span>
+        <span className="hw-bar-right">
+          <span className="hw-repo">chrxmaticc/site</span>
+          <Icon name="search" size={15} />
+          <Icon name="sliders" size={15} />
+        </span>
+      </div>
+      <div className="hw-body">
+        <div className="hw-chat">
+          <div className="hw-user">
+            <span className="hw-k">you</span>
             <p>audit my repo, fix the readme, and email me the diff.</p>
           </div>
 
-          <div className="win-plan">
-            <div className="win-plan-hd">
-              <span><Icon name="layers" size={13} /> plan</span>
+          <div className="hw-plan">
+            <div className="hw-plan-hd">
+              <span>plan</span>
               <span>3 bots picked</span>
             </div>
-            <div className="win-bot-row done">
+            <div className="hw-bot done">
               <BotSigil name="scout" size={24} />
               <b>scout</b>
               <span>read the repo, found 4 issues</span>
               <em>done</em>
             </div>
-            <div className="win-bot-row done">
+            <div className="hw-bot done">
               <BotSigil name="fixer" size={24} />
               <b>fixer</b>
               <span>rewrote readme.md</span>
               <em>done</em>
             </div>
-            <div className="win-bot-row active">
+            <div className="hw-bot active">
               <BotSigil name="mailer" size={24} />
               <b>mailer</b>
               <span>drafted the summary email</span>
@@ -63,50 +49,58 @@ export function HeroStage() {
             </div>
           </div>
 
-          <div className="win-answer">
-            <div className="win-answer-hd">
+          <div className="hw-answer">
+            <div className="hw-answer-hd">
               <ChromedMark size={18} />
               <b>chromed</b>
               <span>just now</span>
             </div>
             <p>done. readme fixed, two commits staged. the email is waiting for your ok.</p>
-            <div className="win-tools">
+            <div className="hw-tools">
               <span><Icon name="gitBranch" size={12} /> readme.md</span>
               <span><Icon name="mail" size={12} /> email draft</span>
               <span><Icon name="shield" size={12} /> approval</span>
             </div>
           </div>
 
-          <div className="win-input">
+          <div className="hw-input">
             <span>message chromed…</span>
             <i><Icon name="arrowUp" size={13} /></i>
           </div>
         </div>
-      </div>
 
-      <div className="stage-float fc-squad">
-        <div className="fc-avatars">
-          <BotSigil name="scout" size={22} />
-          <BotSigil name="fixer" size={22} />
-          <BotSigil name="mailer" size={22} />
-        </div>
-        <div>
-          <b>squad online</b>
-          <small>6 bots, one prompt</small>
-        </div>
-      </div>
+        <div className="hw-side">
+          <div className="hw-side-hd">approvals</div>
+          <div className="hw-card">
+            <span className="hw-card-ic"><Icon name="gitBranch" size={15} /></span>
+            <div>
+              <b>commit readme.md</b>
+              <small>+18 −6 · waiting for your ok</small>
+            </div>
+            <span className="hw-yes">approve</span>
+          </div>
+          <div className="hw-card">
+            <span className="hw-card-ic"><Icon name="mail" size={15} /></span>
+            <div>
+              <b>summary email</b>
+              <small>draft ready for you</small>
+            </div>
+            <span className="hw-yes">approve</span>
+          </div>
 
-      <div className="stage-float fc-approval">
-        <span className="fc-ic"><Icon name="shield" size={15} /></span>
-        <div>
-          <b>commit ready</b>
-          <small>waiting for your ok</small>
+          <div className="hw-side-hd">diff</div>
+          <div className="hw-diff">
+            <div className="hw-diff-hd">
+              <span><Icon name="file" size={13} /> readme.md</span>
+              <span className="add">+18</span>
+              <span className="del">−6</span>
+            </div>
+            <p><span className="ln">12</span><span className="tx">## chromed</span></p>
+            <p><span className="ln">13</span><span className="tx del">- old intro line</span></p>
+            <p><span className="ln">13</span><span className="tx add">+ run a squad of bots</span></p>
+            <p><span className="ln">14</span><span className="tx add">+ sync with GitHub</span></p>
+          </div>
         </div>
-        <span className="fc-btn">approve</span>
-      </div>
-
-      <div className="stage-float fc-mode">
-        <Icon name="zap" size={13} /> mode: insane
       </div>
     </div>
   );
@@ -118,7 +112,7 @@ export function EnginePreview() {
     <div className="engine" aria-label="Example chromed team session">
       <div className="engine-top">
         <span className="engine-brand">
-          <ChromedMark size={22} />
+          <ChromedMark size={20} />
           chromed
         </span>
         <span className="engine-chip">team mode</span>

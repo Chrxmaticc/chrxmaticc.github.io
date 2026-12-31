@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BotSigil, ChromedMark, Icon, type IconName } from "./icons";
+import { ChromedMark, Icon } from "./icons";
 import { EnginePreview, HeroStage } from "./landing-art";
 import { LandingTabs } from "./landing-tabs";
 import "./landing.css";
@@ -23,19 +23,6 @@ export const metadata: Metadata = {
   },
 };
 
-const STRIP = [
-  "team mode",
-  "github sync",
-  "email + approvals",
-  "web search",
-  "image generation",
-  "browser control",
-  "memory that sticks",
-  "cron jobs",
-  "10 modes",
-  "zero tiers",
-];
-
 const MODES = [
   { key: "unfiltered", blurb: "calm, academic, discusses anything" },
   { key: "insane", blurb: "unhinged, chaotic, 1000% energy" },
@@ -49,22 +36,22 @@ const MODES = [
   { key: "suspicious", blurb: "trust nobody, interrogate first" },
 ];
 
-const TOOL_GROUPS: { icon: IconName; title: string; text: string }[] = [
-  { icon: "users", title: "Team mode", text: "Up to six bots work at once, then merge into one answer." },
-  { icon: "gitBranch", title: "GitHub sync", text: "Read files, follow commits, open issues, and ship changes." },
-  { icon: "shield", title: "Approvals", text: "Email and repo changes wait for your OK. Or auto-approve them." },
-  { icon: "globe", title: "Web search", text: "Pull fresh facts and sources right into the chat." },
-  { icon: "terminal", title: "Browser + shell", text: "Drive a real browser or run code in a private sandbox." },
-  { icon: "image", title: "Image generation", text: "Make visuals from a prompt without leaving the chat." },
-  { icon: "brain", title: "Memory", text: "Facts stick across chats, so you repeat less." },
-  { icon: "clock", title: "Scheduled jobs", text: "Give a bot a standing job. Cron wakes it up on time." },
+const FEATURES: { title: string; text: string }[] = [
+  { title: "Team mode", text: "Up to six bots work at once, then merge into one answer." },
+  { title: "GitHub sync", text: "Read files, follow commits, open issues, and ship changes." },
+  { title: "Approvals", text: "Email and repo changes wait for your OK. Or auto-approve them." },
+  { title: "Web search", text: "Pull fresh facts and sources right into the chat." },
+  { title: "Browser + shell", text: "Drive a real browser or run code in a private sandbox." },
+  { title: "Image generation", text: "Make visuals from a prompt without leaving the chat." },
+  { title: "Memory", text: "Facts stick across chats, so you repeat less." },
+  { title: "Scheduled jobs", text: "Give a bot a standing job. Cron wakes it up on time." },
 ];
 
-const STEPS: { icon: IconName; title: string; text: string }[] = [
-  { icon: "bot", title: "Build your bots", text: "Name them, pick a mode and model, and tick the tools each one can use." },
-  { icon: "command", title: "Drive the chatbox", text: "Type / for commands, @ for bots, drop files in, and switch strategy from the dock." },
-  { icon: "layers", title: "Let them run", text: "The squad plans, searches, reads, writes, and merges while tool calls land in real time." },
-  { icon: "shield", title: "Approve or automate", text: "Press approve on email and commits, or flip auto-approve in Settings." },
+const STEPS: { title: string; text: string }[] = [
+  { title: "Build your bots", text: "Name them, pick a mode and model, and tick the tools each one can use." },
+  { title: "Drive the chatbox", text: "Type / for commands, @ for bots, drop files in, and switch strategy from the dock." },
+  { title: "Let them run", text: "The squad plans, searches, reads, writes, and merges while tool calls land in real time." },
+  { title: "Approve or automate", text: "Press approve on email and commits, or flip auto-approve in Settings." },
 ];
 
 const FAQS = [
@@ -105,144 +92,84 @@ const FAQS = [
 export default function LandingPage() {
   return (
     <div className="land">
-      <header className="land-nav-wrap">
-        <div className="land-nav">
+      <header className="land-head">
+        <div className="land-head-in">
           <Link href="/" className="land-brand" aria-label="chromed home">
-            <ChromedMark size={34} />
+            <ChromedMark size={26} />
             <span className="land-brand-name">chromed</span>
             <span className="land-beta">beta</span>
           </Link>
           <nav className="land-links" aria-label="Main">
+            <a href="#features">what it does</a>
             <a href="#toolkit">toolkit</a>
             <a href="#modes">modes</a>
             <a href="#how">how it works</a>
             <a href="#faq">faq</a>
           </nav>
-          <div className="land-nav-actions">
-            <a className="land-ghost-icon" href="https://github.com/Chrxmaticc" target="_blank" rel="noreferrer" aria-label="GitHub">
+          <div className="land-actions">
+            <a className="land-icon-btn" href="https://github.com/Chrxmaticc" target="_blank" rel="noreferrer" aria-label="GitHub">
               <Icon name="github" size={17} />
             </a>
-            <Link href="/app" className="land-btn land-btn-pri land-btn-sm">
-              open app <Icon name="arrowRight" size={15} />
-            </Link>
+            <Link href="/app" className="land-btn land-btn-line land-btn-sm">open app</Link>
           </div>
         </div>
       </header>
 
       <main>
         <section className="land-hero">
-          <div className="hero-copy">
-            <div className="hero-pill">
-              <span className="hero-pill-dot" /> invite-only beta
-              <span className="hero-pill-sep" /> free forever
-              <span className="hero-pill-sep" /> no tiers
+          <h1>Make chromed your own.</h1>
+          <div className="land-hero-meta">
+            <div className="hero-copy">
+              <p>Say what you want to build. chromed runs a squad of bots that read your repo, ship commits, send email, search the web, and make images.</p>
+              <p className="hero-copy-sub">Free forever. Invite-only beta. No tiers.</p>
             </div>
-            <h1>
-              <span className="hero-line">Make chromed</span>
-              <span className="grad">your own.</span>
-            </h1>
-            <p className="hero-sub">
-              One prompt runs a squad of bots. They read your repo, ship commits, send email, search the web, and make images.
-              chromed talks like a real one and never asks you to upgrade.
-            </p>
-            <div className="hero-cta">
-              <Link href="/app" className="land-btn land-btn-pri land-btn-lg">
-                open chromed <Icon name="arrowRight" size={18} />
-              </Link>
-              <a href="#toolkit" className="land-btn land-btn-ghost land-btn-lg">
-                see what it does <Icon name="chevronDown" size={17} />
-              </a>
-            </div>
-            <p className="hero-note">Free. Set up in about a minute.</p>
-            <div className="hero-proof">
-              <div className="proof-avatars" aria-hidden="true">
-                <BotSigil name="scout" size={34} />
-                <BotSigil name="fixer" size={34} />
-                <BotSigil name="mailer" size={34} />
-                <BotSigil name="planner" size={34} />
+            <div className="hero-act">
+              <div className="hero-cta">
+                <Link href="/app" className="land-btn land-btn-pri">
+                  open chromed <Icon name="arrowRight" size={16} />
+                </Link>
+                <a href="#features" className="land-btn land-btn-line">see what it does</a>
               </div>
-              <div className="proof-copy">
-                <b>10 modes · 6 bots · 21 tools</b>
-                <span>0 tiers. ever.</span>
-              </div>
+              <p className="hero-note">
+                Free to start. No card needed. <a href="#faq">Invite-only beta</a> — you need a CHRM- key from someone inside.
+              </p>
             </div>
           </div>
-          <div className="hero-visual">
-            <HeroStage />
-          </div>
+          <HeroStage />
         </section>
 
-        <section className="land-strip" aria-label="What chromed can do">
-          <div className="strip-fade l" aria-hidden="true" />
-          <div className="strip-marquee">
-            <div className="strip-track">
-              {[0, 1].map((copy) => (
-                <div className="strip-set" key={copy} aria-hidden={copy === 1 ? "true" : undefined}>
-                  {STRIP.map((item) => (
-                    <span className="strip-item" key={item + copy}>
-                      <i aria-hidden="true" />
-                      {item}
-                    </span>
-                  ))}
-                </div>
-              ))}
-            </div>
+        <section id="features" className="land-section">
+          <div className="section-head">
+            <h2>What chromed does</h2>
+            <p>Every tool in one place. Pick what each bot can touch and set it up from chat or the dashboard.</p>
           </div>
-          <div className="strip-fade r" aria-hidden="true" />
+          <div className="feature-grid">
+            {FEATURES.map((f) => (
+              <article className="feature-item" key={f.title}>
+                <h3>{f.title}</h3>
+                <p>{f.text}</p>
+              </article>
+            ))}
+          </div>
         </section>
 
         <section id="toolkit" className="land-section">
           <div className="section-head">
-            <span className="section-label">the toolkit</span>
-            <h2>
-              Less setup.
-              <br />
-              <span className="grad">More to make your own.</span>
-            </h2>
-            <p>
-              Everyday tools in one place. Pick what each bot needs and set it up from chat or the dashboard.
-            </p>
+            <h2>The whole toolkit, one box.</h2>
+            <p>Team mode, GitHub sync, approvals, and 21 tools. Every switch lives on the bot.</p>
           </div>
           <LandingTabs />
-
-          <div className="toolkit-more">
-            <div className="toolkit-more-hd">
-              <h3>And the rest of the tool kit</h3>
-              <p>Every tool has a switch. Turn on what you need.</p>
-            </div>
-            <div className="toolkit-more-grid">
-              {TOOL_GROUPS.map((t) => (
-                <article className="more-card" key={t.title}>
-                  <span className="more-ico"><Icon name={t.icon} size={17} /></span>
-                  <div>
-                    <h4>{t.title}</h4>
-                    <p>{t.text}</p>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </div>
         </section>
 
         <section id="modes" className="land-section">
           <div className="section-head">
-            <span className="section-label">modes</span>
-            <h2>
-              Pick a mood.
-              <br />
-              <span className="grad">Regret nothing.</span>
-            </h2>
-            <p>
-              Ten personalities, one click apart. Flip a bot from calm teacher to full chaos without changing a line of code.
-            </p>
+            <h2>Pick a mood.</h2>
+            <p>Ten personalities, one click apart. Flip a bot from calm teacher to full chaos without changing a line of code.</p>
           </div>
           <div className="mode-grid">
             {MODES.map((m, i) => (
               <article className="mode-card" key={m.key}>
-                <div className="mode-top">
-                  <span className="mode-no">{String(i + 1).padStart(2, "0")}</span>
-                  <span className="mode-spark" aria-hidden="true"><i /><i /><i /></span>
-                </div>
+                <span className="mode-no">{String(i + 1).padStart(2, "0")}</span>
                 <h3>{m.key}</h3>
                 <p>{m.blurb}</p>
               </article>
@@ -252,44 +179,24 @@ export default function LandingPage() {
 
         <section id="how" className="land-section">
           <div className="section-head">
-            <span className="section-label">from prompt to done</span>
-            <h2>
-              One box.
-              <br />
-              <span className="grad">Whole engine.</span>
-            </h2>
-            <p>
-              The chatbox is the command line for everything: slash commands, bot mentions, file drops, model overrides, and a stop button for when it gets too real.
-            </p>
+            <h2>One box. Whole engine.</h2>
+            <p>The chatbox is the command line for everything: slash commands, bot mentions, file drops, model overrides, and a stop button for when it gets too real.</p>
           </div>
-
           <div className="steps-grid">
             {STEPS.map((s, i) => (
               <article className="step-card" key={s.title}>
-                <div className="step-top">
-                  <span className="step-num">{String(i + 1).padStart(2, "0")}</span>
-                  <span className="step-ico"><Icon name={s.icon} size={18} /></span>
-                </div>
+                <span className="step-num">{String(i + 1).padStart(2, "0")}</span>
                 <h3>{s.title}</h3>
                 <p>{s.text}</p>
               </article>
             ))}
           </div>
-
-          <div className="engine-wrap">
-            <div className="engine-glow" aria-hidden="true" />
-            <EnginePreview />
-          </div>
+          <EnginePreview />
         </section>
 
-        <section id="faq" className="land-section section-narrow">
+        <section id="faq" className="land-section">
           <div className="section-head">
-            <span className="section-label">questions</span>
-            <h2>
-              Good to know
-              <br />
-              <span className="grad">before you jump in.</span>
-            </h2>
+            <h2>Good to know.</h2>
             <p>What people ask before they open the app. Anything else, ask inside.</p>
           </div>
           <div className="faq-list">
@@ -306,48 +213,47 @@ export default function LandingPage() {
         </section>
 
         <section className="land-final">
-          <div className="final-card">
-            <div className="final-glow fg1" aria-hidden="true" />
-            <div className="final-glow fg2" aria-hidden="true" />
-            <svg className="final-rings" viewBox="0 0 900 500" aria-hidden="true">
-              <circle cx="450" cy="250" r="170" fill="none" stroke="rgba(245,196,83,.24)" />
-              <circle cx="450" cy="250" r="250" fill="none" stroke="rgba(255,255,255,.09)" strokeDasharray="3 10" />
-              <circle cx="450" cy="250" r="330" fill="none" stroke="rgba(255,255,255,.045)" />
-            </svg>
-            <div className="final-content">
-              <ChromedMark size={54} />
-              <span className="section-label">your move</span>
-              <h2>
-                Stop talking to a
-                <br />
-                <span className="grad">corporate mascot.</span>
-              </h2>
-              <p>Free. Unlimited. No tiers. Bring a repo, bring a grudge, bring a prompt.</p>
-              <div className="hero-cta center">
-                <Link href="/app" className="land-btn land-btn-pri land-btn-lg">
-                  open chromed <Icon name="arrowRight" size={18} />
-                </Link>
-                <a href="https://github.com/Chrxmaticc" target="_blank" rel="noreferrer" className="land-btn land-btn-ghost land-btn-lg">
-                  <Icon name="github" size={17} /> github
-                </a>
-              </div>
+          <div className="final-copy">
+            <h2>What do you want to build?</h2>
+            <p>Stop talking to a corporate mascot. Free forever, no tiers. Bring a repo, bring a grudge, bring a prompt.</p>
+          </div>
+          <div className="final-act">
+            <Link href="/app" className="final-input">
+              <span>Describe a bot, a fix, or a whole squad</span>
+              <i><Icon name="arrowRight" size={16} /></i>
+            </Link>
+            <div className="final-chips">
+              <Link href="/app">Start a team run</Link>
+              <Link href="/app">Sync a repo</Link>
+              <Link href="/app">Send an email</Link>
             </div>
           </div>
         </section>
       </main>
 
       <footer className="land-foot">
-        <div className="land-foot-brand">
-          <ChromedMark size={26} />
-          <span>chromed</span>
-          <span className="land-beta">beta</span>
+        <div className="foot-brand">
+          <div className="land-foot-brand">
+            <ChromedMark size={22} />
+            <span>chromed</span>
+            <span className="land-beta">beta</span>
+          </div>
+          <p>Free, unlimited AI with a real personality. Built by chrxmaticc.</p>
         </div>
-        <div className="land-foot-links">
-          <Link href="/app">open app</Link>
-          <a href="/index.html">old site</a>
-          <a href="https://github.com/Chrxmaticc" target="_blank" rel="noreferrer">github</a>
+        <div className="foot-col">
+          <span>Product</span>
+          <Link href="/app">Open app</Link>
+          <a href="#features">What it does</a>
+          <a href="#modes">Modes</a>
+          <a href="#faq">FAQ</a>
         </div>
-        <span className="land-foot-note">built by chrxmaticc</span>
+        <div className="foot-col">
+          <span>Links</span>
+          <a href="https://github.com/Chrxmaticc" target="_blank" rel="noreferrer">GitHub</a>
+          <a href="#toolkit">Toolkit</a>
+          <a href="/index.html">Old site</a>
+        </div>
+        <p className="land-foot-note">© 2026 chromed. Built by chrxmaticc.</p>
       </footer>
     </div>
   );
