@@ -24,7 +24,7 @@ export const DEFAULT_APPEARANCE: Appearance = { theme: "gold", layout: "open" };
 
 export const THEME_OPTIONS: { value: ThemeKey; label: string; swatch: string }[] = [
   { value: "mono", label: "Mono", swatch: "linear-gradient(135deg,#ffffff 0 50%,#0a0a0a 50% 100%)" },
-  { value: "gold", label: "Gold", swatch: "linear-gradient(135deg,#fff3cf 0%,#f5c453 45%,#b8861f 100%)" },
+  { value: "gold", label: "Gold", swatch: "#ffd400" },
 ];
 
 export const LAYOUT_OPTIONS: { value: LayoutKey; label: string; blurb: string }[] = [

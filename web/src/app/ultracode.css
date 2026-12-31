@@ -1,14 +1,14 @@
-/* ── ultracode pill: shiny gold selection ── */
-.app .power-row .power-opt.ultra { color: var(--gold, #f5c453); font-weight: 600; }
-.app .power-row .power-opt.ultra:hover { color: var(--gold-hi, #ffe6a3); }
+/* ── ultracode pill: flat bright gold selection ── */
+.app .power-row .power-opt.ultra { color: var(--gold, #ffd400); font-weight: 600; }
+.app .power-row .power-opt.ultra:hover { color: var(--gold-hi, #ffe14d); }
 .app[data-mode="light"] .power-row .power-opt.ultra { color: var(--gold, #7a5610); }
 .app[data-mode="light"] .power-row .power-opt.ultra:hover { color: var(--gold-hi, #5f430b); }
 .app .power-row .power-opt.ultra.on,
 .app[data-mode="dark"] .power-row .power-opt.ultra.on,
 .app[data-mode="light"] .power-row .power-opt.ultra.on {
-  color: var(--gold-ink, #1b1405);
-  background: var(--gold-grad, linear-gradient(135deg, #fff0bf 0%, #f5c453 36%, #d9a538 62%, #b8861f 82%, #e9c065 100%));
-  box-shadow: inset 0 0 0 1px var(--gold-line, rgba(245, 196, 83, 0.34)), 0 0 14px -4px var(--gold-glow, rgba(245, 196, 83, 0.35));
+  color: var(--gold-ink, #141414);
+  background: var(--gold-grad, #ffd400);
+  box-shadow: inset 0 0 0 1px var(--gold-line, rgba(255, 212, 0, 0.34)), 0 0 14px -4px var(--gold-glow, rgba(255, 212, 0, 0.35));
   text-shadow: none;
 }
 .app .power-row .power-opt.ultra.on::before,

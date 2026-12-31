@@ -9,9 +9,9 @@
   --lline2: rgba(255, 255, 255, 0.16);
   --lsurf: #17171a;
   --lsurf2: #1d1d21;
-  --gold: #f5c453;
-  --gold-hi: #ffd97a;
-  --gold-ink: #15130c;
+  --gold: #ffd400;
+  --gold-hi: #ffe14d;
+  --gold-ink: #141414;
   --font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   position: fixed;
@@ -207,7 +207,6 @@
   color: var(--lfg);
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: rgba(245, 196, 83, 0.75);
 }
 .land .hero-note a:hover { text-decoration-color: var(--gold); }
 
@@ -275,7 +274,7 @@
 .hw-bot b { color: var(--lfg); font-weight: 600; flex-shrink: 0; }
 .hw-bot span { color: var(--lmut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .hw-bot em { font-style: normal; font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ldim); flex-shrink: 0; }
-.hw-bot.active { border-color: rgba(245, 196, 83, 0.28); background: rgba(245, 196, 83, 0.06); }
+.hw-bot.active { border-color: rgba(255, 255, 255, 0.14); background: #202024; }
 .hw-bot.active em { color: var(--gold); }
 .hw-answer { padding: 2px 2px 0; }
 .hw-answer-hd { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; font-size: 12.5px; color: var(--lfg); }
@@ -358,18 +357,17 @@
 }
 .toolkit-tabs button:hover { color: var(--lfg); background: rgba(255, 255, 255, 0.05); }
 .toolkit-tabs button.on { color: var(--lfg); background: var(--lsurf2); }
-.toolkit-tabs button.on svg { color: var(--gold); }
 .toolkit-panel { display: grid; grid-template-columns: 0.95fr 1.05fr; gap: 36px; padding: 32px; align-items: center; }
 .toolkit-copy h3 { font-size: clamp(22px, 2.1vw, 28px); font-weight: 600; line-height: 1.2; letter-spacing: -0.025em; color: var(--lfg); }
 .toolkit-copy p { margin-top: 12px; font-size: 14.5px; line-height: 1.65; color: var(--lmut); max-width: 420px; }
 .toolkit-copy ul { list-style: none; margin: 22px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .toolkit-copy li { display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: rgba(244, 244, 245, 0.85); }
-.toolkit-copy li span { color: var(--gold); display: grid; place-items: center; flex-shrink: 0; }
+.toolkit-copy li span { color: var(--lmut); display: grid; place-items: center; flex-shrink: 0; }
 .toolkit-visual { min-width: 0; }
 .tab-mock { background: #141416; border: 1px solid var(--lline); border-radius: 10px; padding: 16px; }
 .mock-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .mock-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--lfg); min-width: 0; }
-.mock-title svg { color: var(--gold); flex-shrink: 0; }
+.mock-title svg { color: var(--lmut); flex-shrink: 0; }
 .mock-pill {
   font-family: var(--mono);
   font-size: 9.5px;
@@ -399,17 +397,16 @@
 .mock-bot div { min-width: 0; flex: 1; }
 .mock-bot b { display: block; font-size: 12px; font-weight: 600; color: var(--lfg); }
 .mock-bot small { display: block; font-size: 10.5px; color: var(--lmut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
-.mock-bot em { font-style: normal; font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--gold); flex-shrink: 0; }
+.mock-bot em { font-style: normal; font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ldim); flex-shrink: 0; }
 .mock-merge { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 9px 10px; border-radius: 7px; border: 1px solid var(--lline); flex-wrap: wrap; }
 .mock-merge span { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--lfg); }
-.mock-merge span svg { color: var(--gold); }
 .mock-merge b { font-size: 10.5px; font-weight: 500; color: var(--lmut); }
 .mock-commit { display: flex; align-items: center; gap: 10px; padding: 10px 11px; border-radius: 8px; background: #1a1a1e; border: 1px solid rgba(255, 255, 255, 0.05); }
-.mock-commit-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gold); flex-shrink: 0; }
+.mock-commit-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lmut); flex-shrink: 0; }
 .mock-commit > div:last-child { min-width: 0; flex: 1; }
 .mock-commit b { display: block; font-size: 12px; font-weight: 600; color: var(--lfg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mock-commit small { display: block; font-size: 10.5px; color: var(--lmut); margin-top: 2px; }
-.mock-check { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; color: var(--gold); flex-shrink: 0; }
+.mock-check { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; color: var(--lfg); flex-shrink: 0; }
 .mock-files { display: flex; flex-direction: column; gap: 5px; margin-top: 9px; }
 .mock-files > div { display: flex; align-items: center; gap: 7px; padding: 7px 9px; border-radius: 6px; background: #1a1a1e; font-size: 11px; min-width: 0; }
 .mf-ico { color: var(--lmut); display: grid; place-items: center; flex-shrink: 0; }
@@ -448,7 +445,7 @@
   overflow: hidden;
 }
 .mock-tools span > svg { color: var(--lmut); flex-shrink: 0; }
-.mock-tools span i { margin-left: auto; color: var(--gold); display: grid; place-items: center; flex-shrink: 0; }
+.mock-tools span i { margin-left: auto; color: var(--lmut); display: grid; place-items: center; flex-shrink: 0; }
 
 /* ── modes ────────────────────────────────────────────── */
 .mode-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
@@ -507,7 +504,7 @@
 .eng-ok { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; background: #202024; color: var(--lmut); flex-shrink: 0; }
 .eng-approvals b { display: block; font-size: 12.5px; font-weight: 600; color: var(--lfg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .eng-approvals small { display: block; font-size: 11px; color: var(--lmut); margin-top: 1px; }
-.eng-mini { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--gold-ink); background: var(--gold); border-radius: 5px; padding: 5px 9px; flex-shrink: 0; }
+.eng-mini { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--lfg); border: 1px solid var(--lline); border-radius: 5px; padding: 4px 8px; flex-shrink: 0; }
 .engine-input {
   display: flex;
   align-items: center;

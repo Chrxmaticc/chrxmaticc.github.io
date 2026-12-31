@@ -26,8 +26,8 @@
 }
 .app[data-theme="mono"] .msg.user .bub { background: #ffffff; color: #000000; border-color: #ffffff; font-weight: 600; }
 .app[data-theme="gold"] {
-  --accent: #f5c453;
-  --accent-ink: #1b1405;
+  --accent: #ffd400;
+  --accent-ink: #141414;
 }
 .app[data-theme="mono"], .app[data-theme="white"], .app[data-theme="black"] {
   --accent: #ffffff;
