@@ -310,8 +310,8 @@ export default function LandingPage() {
             <div className="final-glow fg1" aria-hidden="true" />
             <div className="final-glow fg2" aria-hidden="true" />
             <svg className="final-rings" viewBox="0 0 900 500" aria-hidden="true">
-              <circle cx="450" cy="250" r="170" fill="none" stroke="rgba(255,255,255,.12)" />
-              <circle cx="450" cy="250" r="250" fill="none" stroke="rgba(255,255,255,.07)" strokeDasharray="3 10" />
+              <circle cx="450" cy="250" r="170" fill="none" stroke="rgba(245,196,83,.24)" />
+              <circle cx="450" cy="250" r="250" fill="none" stroke="rgba(255,255,255,.09)" strokeDasharray="3 10" />
               <circle cx="450" cy="250" r="330" fill="none" stroke="rgba(255,255,255,.045)" />
             </svg>
             <div className="final-content">

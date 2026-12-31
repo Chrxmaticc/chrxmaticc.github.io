@@ -56,10 +56,10 @@ export async function setProfile(userId: string, patch: Partial<Profile>): Promi
 
 /* ── appearance ────────────────────────────────────────── */
 
-export type ThemeKey = "white" | "black" | "mono" | "red" | "blue" | "green" | "purple" | "orange";
+export type ThemeKey = "mono" | "gold";
 export type LayoutKey = "open" | "compact";
 
-export const THEME_KEYS: ThemeKey[] = ["white", "black", "mono", "red", "blue", "green", "purple", "orange"];
+export const THEME_KEYS: ThemeKey[] = ["mono", "gold"];
 export const LAYOUT_KEYS: LayoutKey[] = ["open", "compact"];
 
 export interface Appearance {
@@ -67,7 +67,7 @@ export interface Appearance {
   layout: LayoutKey;
 }
 
-export const DEFAULT_APPEARANCE: Appearance = { theme: "white", layout: "open" };
+export const DEFAULT_APPEARANCE: Appearance = { theme: "gold", layout: "open" };
 
 export async function getAppearance(userId: string): Promise<Appearance> {
   const v = await getSetting<Partial<Appearance> | null>(userId, "appearance", null);

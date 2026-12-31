@@ -9,9 +9,9 @@ export function HeroStage() {
       <svg className="stage-lines" viewBox="0 0 600 600" aria-hidden="true">
         <defs>
           <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#f9a8d4" stopOpacity=".9" />
-            <stop offset=".55" stopColor="#a855f7" stopOpacity=".5" />
-            <stop offset="1" stopColor="#6366f1" stopOpacity="0" />
+            <stop offset="0" stopColor="#ffe6a3" stopOpacity=".95" />
+            <stop offset=".55" stopColor="#f5c453" stopOpacity=".55" />
+            <stop offset="1" stopColor="#b8861f" stopOpacity="0" />
           </linearGradient>
         </defs>
         <circle cx="420" cy="260" r="190" fill="none" stroke="url(#lg1)" strokeOpacity=".34" />

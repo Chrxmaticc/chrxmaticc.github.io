@@ -6,7 +6,7 @@ import type { AskQuestion, SubBotView } from "@/lib/plugin-meta";
 export type Tab = "chat" | "team" | "bots" | "approvals" | "activity" | "github" | "email" | "apps" | "plugins" | "memory" | "settings";
 export type Strategy = "single" | "parallel" | "team";
 
-export type ThemeKey = "white" | "black" | "mono" | "red" | "blue" | "green" | "purple" | "orange";
+export type ThemeKey = "mono" | "gold";
 export type LayoutKey = "open" | "compact";
 
 export interface Profile {
@@ -20,17 +20,11 @@ export interface Appearance {
 }
 
 export const DEFAULT_PROFILE: Profile = { callUser: "", aiName: "" };
-export const DEFAULT_APPEARANCE: Appearance = { theme: "white", layout: "open" };
+export const DEFAULT_APPEARANCE: Appearance = { theme: "gold", layout: "open" };
 
 export const THEME_OPTIONS: { value: ThemeKey; label: string; swatch: string }[] = [
-  { value: "white", label: "White", swatch: "#ffffff" },
-  { value: "black", label: "Black", swatch: "#111111" },
-  { value: "mono", label: "Black & white", swatch: "linear-gradient(135deg,#ffffff 50%,#050505 50%)" },
-  { value: "red", label: "Red", swatch: "#ff5252" },
-  { value: "blue", label: "Blue", swatch: "#5b9bff" },
-  { value: "green", label: "Green", swatch: "#3ddc84" },
-  { value: "purple", label: "Purple", swatch: "#b47cff" },
-  { value: "orange", label: "Orange", swatch: "#ffa040" },
+  { value: "mono", label: "Mono", swatch: "linear-gradient(135deg,#ffffff 0 50%,#0a0a0a 50% 100%)" },
+  { value: "gold", label: "Gold", swatch: "linear-gradient(135deg,#fff3cf 0%,#f5c453 45%,#b8861f 100%)" },
 ];
 
 export const LAYOUT_OPTIONS: { value: LayoutKey; label: string; blurb: string }[] = [

@@ -222,8 +222,8 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
 
         <div className="card">
           <h3><Icon name="sparkles" size={17} /> appearance</h3>
-          <div className="desc">Pick a color for the bot and the app, and choose an open or compact layout. Changes apply right away.</div>
-          <div className="setting-main" style={{ marginBottom: 6 }}><b>bot color</b></div>
+          <div className="desc">Pick pure monochrome or gold accents, and choose an open or compact layout. Changes apply right away.</div>
+          <div className="setting-main" style={{ marginBottom: 6 }}><b>palette</b></div>
           <div className="theme-grid">
             {THEME_OPTIONS.map((t) => (
               <button

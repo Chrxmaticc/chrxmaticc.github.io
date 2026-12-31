@@ -133,15 +133,15 @@ export function Icon({
   );
 }
 
-/** Chromed mark. Pure SVG, monochrome. */
+/** Chromed mark. Dark tile with a shiny gold ring. */
 export function ChromedMark({ size = 32, className }: { size?: number; className?: string }) {
   return (
     <svg className={className} width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-      <rect x="2" y="2" width="60" height="60" rx="16" fill="#0b0b0b" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
-      <circle cx="32" cy="32" r="18" fill="none" stroke="#ededed" strokeWidth="6" strokeDasharray="76 38" strokeLinecap="round" transform="rotate(-50 32 32)" />
-      <circle cx="32" cy="32" r="21" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="1" strokeDasharray="2 6" />
-      <circle cx="32" cy="32" r="7" fill="#fafafa" />
-      <path d="M47 17l4-4M13 51l4-4" stroke="#fafafa" strokeWidth="2" strokeLinecap="round" opacity="0.55" />
+      <rect x="2" y="2" width="60" height="60" rx="16" fill="#0b0b0b" stroke="rgba(245,196,83,0.34)" strokeWidth="1.5" />
+      <circle cx="32" cy="32" r="18" fill="none" stroke="#f5c453" strokeWidth="6" strokeDasharray="76 38" strokeLinecap="round" transform="rotate(-50 32 32)" />
+      <circle cx="32" cy="32" r="21" fill="none" stroke="rgba(245,196,83,0.32)" strokeWidth="1" strokeDasharray="2 6" />
+      <circle cx="32" cy="32" r="7" fill="#ffe6a3" />
+      <path d="M47 17l4-4M13 51l4-4" stroke="#ffe6a3" strokeWidth="2" strokeLinecap="round" opacity="0.6" />
     </svg>
   );
 }
@@ -167,7 +167,7 @@ export function BotSigil({ name, size = 32, className }: { name?: string; size?:
         fontSize="16"
         fontWeight="800"
         fill="#fafafa"
-        fontFamily="'JetBrains Mono', ui-monospace, monospace"
+        fontFamily="'Geist Mono', ui-monospace, monospace"
       >
         {label}
       </text>
