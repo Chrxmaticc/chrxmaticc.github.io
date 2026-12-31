@@ -1,0 +1,30 @@
+name: chromed-ui-remake
+on:
+  push:
+    paths:
+      - '.github/workflows/chromed-ui-remake.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply redesign bundle
+        run: |
+          set -euo pipefail
+          if [ ! -f .chromed-p/p12 ]; then echo 'bundle already cleaned'; exit 0; fi
+          cat .chromed-p/p* | base64 -d > /tmp/remake.tar.xz
+          echo 'a33239cf1b0db83499cabd85ae5e02234702037c098ba6b5339837407775e86c  /tmp/remake.tar.xz' | sha256sum -c -
+          rm -rf /tmp/remake-stage && mkdir -p /tmp/remake-stage
+          tar -xJf /tmp/remake.tar.xz -C /tmp/remake-stage
+          cp -r /tmp/remake-stage/src web/
+          git config user.name 'Chrxmaticc'
+          git config user.email 'chrxmaticc@users.noreply.github.com'
+          git add web/src/app/layout.tsx web/src/app/page.tsx web/src/app/landing-art.tsx web/src/app/landing-tabs.tsx web/src/app/landing.css web/src/app/remake.css web/src/app/mode-toggle.tsx
+          if git diff --cached --quiet; then echo 'no changes'; exit 0; fi
+          git commit -m 'Full design remake: landing and app UI'
+          git push origin HEAD:main
