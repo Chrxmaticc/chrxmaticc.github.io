@@ -5,16 +5,17 @@ import "./polish.css";
 import "./theme.css";
 import "./ultracode.css";
 import "./fresh.css";
+import "./remake.css";
 import { ModeToggle } from "./mode-toggle";
 
 export const metadata: Metadata = {
-  title: "chromed — ai, unlimited",
-  description: "chromed is a free, unlimited ai with a real personality. many bots at once, GitHub sync, email, images. beta, no tiers.",
+  title: "chromed — make it your own",
+  description: "chromed is a free, unlimited ai with a real personality. run a squad of bots at once, sync with GitHub, send email, search the web, make images. invite-only beta, no tiers.",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f6f4ef",
-  colorScheme: "light dark",
+  themeColor: "#07060b",
+  colorScheme: "dark light",
   width: "device-width",
   initialScale: 1,
 };
@@ -23,12 +24,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <head>
-        <link rel="preconnect" href="https://api.fontshare.com" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,800,900&display=swap" rel="stylesheet" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Geist:wght@300..900&family=Geist+Mono:wght@400..700&family=Plus+Jakarta+Sans:ital,wght@0,300..800;1,300..800&display=swap"
           rel="stylesheet"
         />
       </head>
