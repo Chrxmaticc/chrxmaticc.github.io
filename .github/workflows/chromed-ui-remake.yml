@@ -17,7 +17,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f .chromed-p/p12 ]; then echo 'bundle already cleaned'; exit 0; fi
-          cat .chromed-p/p* | base64 -d > /tmp/remake.tar.xz
+          cat .chromed-p/p* > /tmp/remake.tar.xz
           echo 'a33239cf1b0db83499cabd85ae5e02234702037c098ba6b5339837407775e86c  /tmp/remake.tar.xz' | sha256sum -c -
           rm -rf /tmp/remake-stage && mkdir -p /tmp/remake-stage
           tar -xJf /tmp/remake.tar.xz -C /tmp/remake-stage
