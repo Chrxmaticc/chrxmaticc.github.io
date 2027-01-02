@@ -48,7 +48,7 @@ const FEATURES: { title: string; text: string }[] = [
   { title: "Memory", text: "Facts stick across chats, so you repeat less." },
   { title: "Scheduled jobs", text: "Give a bot a standing job. Cron wakes it up on time." },
   { title: "Discord command center", text: "All 97 Chromed bot commands run from the site in the server and channel you pick. Or tell the agent what to build." },
-  { title: "Music in this tab", text: "Connect Spotify and lock in. Play, search, queue and skip from the Music tab, or with /music in chat." },
+  { title: "Music in this tab", text: "Play songs, albums and playlists from Spotify with no login. Search in the Music tab, press play on the official player, or use /music in chat." },
 ];
 
 const STEPS: { title: string; text: string }[] = [
@@ -93,7 +93,7 @@ const FAQS = [
   },
   {
     q: "can i use spotify and my discord bot from the site?",
-    a: "yes. connect Spotify under Apps to play music right in the site (in-browser playback needs Spotify Premium), then use the Music tab or /music in chat. link Discord under Apps, open the Discord tab, pick a server and channel, and run any bot command. you can also tell the agent what to change, like create 41 chattable channels.",
+    a: "yes. Spotify needs no login: search a song, album or playlist in the Music tab, or type /music play <song> in chat, then press play on the official Spotify player card. link Discord under Apps, open the Discord tab, pick a server and channel, and run any bot command. you can also tell the agent what to change, like create 41 chattable channels.",
   },
   {
     q: "what themes are there?",
@@ -132,7 +132,7 @@ export default function LandingPage() {
           <h1>Make chromed your own.</h1>
           <div className="land-hero-meta">
             <div className="hero-copy">
-              <p>Say what you want to build. chromed runs a squad of bots that read your repo, ship commits, send email, search the web, and make images. Then lock in with Spotify in the browser and every Discord bot command in one calm place.</p>
+              <p>Say what you want to build. chromed runs a squad of bots that read your repo, ship commits, send email, search the web, and make images. Then play music from Spotify and run every Discord bot command in one calm place.</p>
               <p className="hero-copy-sub">Free forever. Invite-only beta. No tiers.</p>
             </div>
             <div className="hero-act">

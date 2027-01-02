@@ -39,7 +39,7 @@ import { LockScreen } from "./lock-screen";
 import { Palette } from "./palette";
 import { Sidebar } from "./sidebar";
 import { DiscordPanel } from "./discord-panel";
-import { MusicDock, MusicPanel, SpotifyProvider } from "./spotify-player";
+import { MusicDock, MusicPanel, SpotifyProvider, findSpotifyPick, getSpotifyNow, pickFromToolResult, setSpotifyNow, spotifyPlayQuery } from "./spotify-player";
 import { applyLook, hasStoredTheme } from "../theme";
 import { normalizeTheme } from "@/lib/themes";
 
@@ -229,19 +229,14 @@ export default function AppPage() {
     toastTimer.current = setTimeout(() => setToast(""), 2800);
   }, []);
 
-  // Read ?tab= and the Spotify login result once, then clean the URL.
+  // Read ?tab= once, then clean the URL.
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     const t = sp.get("tab");
     const tabs: Tab[] = ["chat", "team", "bots", "discord", "approvals", "activity", "github", "email", "apps", "music", "plugins", "memory", "settings"];
     if (t && tabs.includes(t as Tab)) setTab(t as Tab);
-    const s = sp.get("spotify");
-    if (s === "connected") notify("Spotify connected");
-    else if (s === "denied") notify("Spotify connection was cancelled");
-    else if (s === "not_setup") notify("Spotify is not set up on the server yet");
-    else if (s === "error") notify("Spotify connection failed — try again");
-    if (t || s) window.history.replaceState({}, "", "/app");
-  }, [notify]);
+    if (t) window.history.replaceState({}, "", "/app");
+  }, []);
 
   // First visit on this browser: use the account's saved theme. The local picker wins after that.
   useEffect(() => {
@@ -536,6 +531,8 @@ export default function AppPage() {
         thinking: String(j.thinking || "") || undefined,
         error: failed || undefined,
       };
+      const played = findSpotifyPick(doneMsg.steps);
+      if (played) setSpotifyNow(played);
       finishPending(active, doneMsg);
       if (j.chatId) saved.adopt(String(j.chatId));
       endFollow();
@@ -766,6 +763,10 @@ export default function AppPage() {
           } else if (ev.type === "result") {
             const idx = typeof ev.index === "number" ? ev.index : steps.length - 1;
             if (steps[idx]) steps = steps.map((s, i) => (i === idx ? { ...s, result: String(ev.result ?? "") } : s));
+            if (ev.tool === "spotify") {
+              const pick = pickFromToolResult(String(ev.result ?? ""));
+              if (pick) setSpotifyNow(pick);
+            }
             patch((m) => ({ ...m, steps: [...steps] }));
           } else if (ev.type === "repo_edit") {
             if (ev.edit) {
@@ -903,105 +904,83 @@ export default function AppPage() {
   }
 
   /** Runs a slash command. Returns true when the input was consumed. */
-  /** Spotify chat commands go straight to the Spotify API, no AI turn needed. */
+  /** /music commands search Spotify with /api/spotify/search and open the embed card. No AI turn and no login. */
   async function runMusicSlash(args: string) {
     const raw = args.trim();
     const m = raw.match(/^(\S+)(?:\s+([\s\S]*))?$/);
     const verb = (m?.[1] || "").toLowerCase();
     const rest = (m?.[2] || "").trim();
-    const known = ["play", "resume", "p", "pause", "next", "skip", "prev", "previous", "back", "search", "find", "queue", "add", "volume", "vol", "shuffle", "repeat", "here", "transfer", "web", "device", "devices", "now", "status", "help", "?"];
-    let deviceId: string | undefined;
-    try {
-      deviceId = localStorage.getItem("chromed.spotify.device") || undefined;
-    } catch {}
 
     setInput("");
     setDismissPalette(false);
     setTab("chat");
+    const botName = bot?.name || "chromed";
     const pushUser = () => setMessages((mm) => [...mm, { kind: "user", text: `/music ${raw}`.trim() }]);
-    const pushBot = (text: string, isErr = false) =>
-      setMessages((mm) => [...mm, { kind: "bot", text, botName: bot?.name || "chromed", ...(isErr ? { error: true } : {}) }]);
+    const pushBot = (text: string, opts: { error?: boolean; pick?: any } = {}) =>
+      setMessages((mm) => [
+        ...mm,
+        {
+          kind: "bot",
+          text,
+          botName,
+          ...(opts.pick ? { steps: [{ tool: "spotify", args: "{}", result: JSON.stringify({ ok: true, ...opts.pick }) }] } : {}),
+          ...(opts.error ? { error: true } : {}),
+        },
+      ]);
 
-    const helpText = "Spotify commands: /music play <song> · pause · resume · next · prev · search <song> · queue <song> · volume <0-100> · shuffle on|off · repeat off|context|track · devices · here · now";
+    const helpText =
+      "Spotify commands: /music play <song or artist> · /music album <album> · /music playlist <playlist> · /music now · /music help. No login is needed: the official Spotify player card opens in chat, then press play on it.";
     if (!raw || verb === "help" || verb === "?") {
       pushUser();
       pushBot(helpText);
       return;
     }
 
-    let action = "";
-    let query: string | undefined;
-    let value: number | string | boolean | undefined;
-    let transferHere = false;
-    if (verb === "play" || verb === "resume" || verb === "p") {
-      if (rest) {
-        action = "play_query";
-        query = rest;
-      } else action = "play";
-    } else if (verb === "pause") action = "pause";
-    else if (verb === "next" || verb === "skip") action = "next";
-    else if (verb === "prev" || verb === "previous" || verb === "back") action = "previous";
-    else if (verb === "search" || verb === "find") {
-      action = "search";
-      query = rest;
-    } else if (verb === "queue" || verb === "add") {
-      action = "queue";
-      query = rest;
-    } else if (verb === "volume" || verb === "vol") {
-      action = "volume";
-      value = Number(rest.replace("%", ""));
-    } else if (verb === "shuffle") {
-      action = "shuffle";
-      value = !["off", "false", "0", "no"].includes(rest.toLowerCase());
-    } else if (verb === "repeat") {
-      action = "repeat";
-      const r = rest.toLowerCase();
-      value = ["track", "context", "off"].includes(r) ? r : "off";
-    } else if (verb === "here" || verb === "transfer" || verb === "web" || verb === "device") {
-      transferHere = true;
-      action = "transfer";
-    } else if (verb === "devices") action = "devices";
-    else if (verb === "now" || verb === "status") action = "status";
-    else if (!known.includes(verb)) {
-      action = "play_query";
+    if (["now", "status"].includes(verb)) {
+      pushUser();
+      const cur = getSpotifyNow();
+      if (!cur) pushBot("Nothing loaded yet. Try /music play daft punk, or search in the Music tab.");
+      else pushBot(`Ready in the player: ${cur.name}${cur.artist ? ` — ${cur.artist}` : ""}. Press play on the card below.`, { pick: cur });
+      return;
+    }
+
+    if (["pause", "resume", "next", "skip", "prev", "previous", "back", "queue", "add", "volume", "vol", "shuffle", "repeat", "here", "transfer", "web", "device", "devices"].includes(verb)) {
+      pushUser();
+      pushBot("Playback runs in the official Spotify player card. Use the buttons inside that player to pause or skip, or load another song here or in the Music tab.");
+      return;
+    }
+
+    let type: "track" | "album" | "playlist" = "track";
+    let query = rest;
+    if (verb === "album" || verb === "albums") {
+      type = "album";
+    } else if (verb === "playlist" || verb === "playlists" || verb === "pl") {
+      type = "playlist";
+    } else if (["play", "p", "song", "search", "find"].includes(verb)) {
+      if (/^album\s+/i.test(rest)) {
+        type = "album";
+        query = rest.replace(/^album\s+/i, "");
+      } else if (/^playlist\s+/i.test(rest)) {
+        type = "playlist";
+        query = rest.replace(/^playlist\s+/i, "");
+      } else if (/^song\s+/i.test(rest)) {
+        query = rest.replace(/^song\s+/i, "");
+      }
+    } else {
+      // "/music daft punk" means play that song.
       query = raw;
     }
 
     pushUser();
-    if (!action) {
-      pushBot(helpText);
-      return;
-    }
-    if (transferHere && !deviceId) {
-      pushBot("The browser player is not ready yet. Open the Music tab once and wait for 'in-browser player ready', then try /music here again.");
-      return;
-    }
-    if ((action === "play_query" || action === "queue" || action === "search") && !query) {
-      pushBot(`Say which song or artist, for example: /music ${action === "search" ? "search" : action === "queue" ? "queue" : "play"} daft punk`);
+    if (!query) {
+      pushBot("Say what to play, for example: /music play daft punk, or /music album discovery.");
       return;
     }
     try {
-      const useDevice = transferHere ? deviceId : deviceId && !["status", "devices", "search"].includes(action) ? deviceId : undefined;
-      const d = await api("/api/apps/spotify", {
-        method: "POST",
-        body: JSON.stringify({
-          action,
-          query,
-          value,
-          ...(useDevice ? { deviceId: useDevice } : {}),
-          ...(transferHere ? { play: true } : {}),
-        }),
-      });
-      let reply = "";
-      if (d?.error) reply = `Spotify: ${d.error}`;
-      else if (Array.isArray(d?.results)) reply = d.results.length ? `Songs: ${d.results.map((r: any) => `${r.track} — ${r.artists}`).join(" · ")}` : "No songs found.";
-      else if (Array.isArray(d?.devices)) reply = d.devices.length ? `Devices: ${d.devices.map((x: any) => `${x.name}${x.active ? " (active)" : ""}`).join(", ")}` : "No open Spotify devices.";
-      else if (action === "status") reply = d?.playback ? `${d.playback.isPlaying ? "Playing" : "Paused"}: ${d.playback.track} — ${d.playback.artists}${d.playback.device ? ` on ${d.playback.device}` : ""}` : "Nothing is playing right now.";
-      else reply = d?.message || "Done.";
-      pushBot(reply, Boolean(d?.error));
-      window.dispatchEvent(new Event("chromed-spotify-refresh"));
+      const pick = await spotifyPlayQuery(query, type);
+      pushBot(`Ready in the player: ${pick.name}${pick.artist ? ` — ${pick.artist}` : ""}. Press play on the card below.`, { pick });
     } catch (e: any) {
-      pushBot(`Spotify: ${e.message || "request failed"}`, true);
+      pushBot(`Spotify: ${e?.message || "search failed"}`, { error: true });
     }
   }
 
@@ -1074,7 +1053,7 @@ export default function AppPage() {
     else if (cmd === "/search") prompt = `search the web for: ${args}`;
     else if (cmd === "/repo") prompt = `look at my connected github repo and do this: ${args}`;
     else if (cmd === "/terminal") prompt = `run this in the terminal with the run_terminal tool and show me the output:\n${args}`;
-    else if (cmd === "/music") prompt = `use the spotify tool to do this: ${args}`;
+    else if (cmd === "/music") prompt = `use the spotify tool to find and open a Spotify player card for: ${args}`;
     else if (cmd === "/browser") prompt = `use the browser_task tool to do this in a real browser: ${args}`;
     else if (cmd === "/team") nextStrategy = "team";
     else if (cmd === "/parallel") nextStrategy = "parallel";

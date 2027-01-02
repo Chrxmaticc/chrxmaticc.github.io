@@ -37,7 +37,7 @@ export function SkylightCards() {
       <article className="sky-card orange">
         <span className="sky-card-kicker">chromed · beta</span>
         <h3>one box. whole engine.</h3>
-        <p>Bots, Spotify in the browser, and your Discord server commands, all in one calm place.</p>
+        <p>Bots, Spotify, and your Discord server commands, all in one calm place.</p>
         <div className="sky-card-act">
           <Link href="/app" className="sky-card-link">
             open chromed <Icon name="arrowRight" size={14} />
@@ -52,7 +52,7 @@ export function SkylightCards() {
         <span className="sky-card-kicker">what&apos;s inside</span>
         <h3>lock in.</h3>
         <ul>
-          <li>Music in this tab, with Spotify commands in chat</li>
+          <li>Music in this tab, with no Spotify login needed</li>
           <li>All 97 Discord bot commands and the agent, in a channel you pick</li>
           <li>Skylight, OLED, Dark, Light White, Dusk, Sage and Sand</li>
         </ul>

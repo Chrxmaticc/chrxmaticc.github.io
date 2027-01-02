@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Markdown } from "../md";
 import { BotSigil, Icon, type IconName } from "../icons";
 import { api, copyToClipboard, type Bot, type ChatMsg, type RepoEdit, type Step, type SubResult } from "./shared";
+import { SpotifyEmbedCard, findSpotifyPick } from "./spotify-player";
 import type { SubBotView } from "@/lib/plugin-meta";
 
 /* ── pick menu ────────────────────────────────────────── */
@@ -368,6 +369,7 @@ export function MessageView({
   onAsk?: (text: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const spotifyPick = m.kind === "bot" ? findSpotifyPick(m.steps) : null;
 
   async function copy() {
     const ok = await copyToClipboard(m.text || "");
@@ -443,6 +445,10 @@ export function MessageView({
                       </summary>
                       <div className="bd">
                         <Markdown text={r.reply || ""} />
+                        {(() => {
+                          const p = findSpotifyPick(r.steps);
+                          return p ? <SpotifyEmbedCard pick={p} /> : null;
+                        })()}
                         <Images images={r.images} />
                         <Steps steps={r.steps || []} />
                       </div>
@@ -477,7 +483,8 @@ export function MessageView({
             {m.steps && m.steps.length > 0 ? <Steps steps={m.steps} open live /> : null}
             {m.edits && m.edits.length > 0 ? <EditDiffs edits={m.edits} /> : null}
             {m.subBots && m.subBots.length > 0 ? <SubBotList list={m.subBots} /> : null}
-            {!m.text && !m.thinking && !(m.steps && m.steps.length) && !(m.subBots && m.subBots.length) ? (
+            {spotifyPick ? <SpotifyEmbedCard pick={spotifyPick} /> : null}
+            {!m.text && !m.thinking && !(m.steps && m.steps.length) && !(m.subBots && m.subBots.length) && !spotifyPick ? (
               <div className="bub">
                 <span className="thinking"><i /><i /><i /></span>
                 <span className="dim thinking-txt">thinking{elapsed > 0.3 ? ` · ${elapsed.toFixed(1)}s` : "…"}</span>
@@ -498,6 +505,7 @@ export function MessageView({
             </div>
           </>
         )}
+        {spotifyPick && !m.error && <SpotifyEmbedCard pick={spotifyPick} />}
         {!m.pending && <Images images={m.images} />}
         {!m.pending && <Steps steps={m.steps || []} />}
         {!m.pending && <EditDiffs edits={m.edits} />}

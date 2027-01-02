@@ -85,21 +85,3 @@ export async function setAppearance(userId: string, patch: Partial<Appearance>):
   await setSetting(userId, "appearance", next);
   return next;
 }
-
-/* ── Spotify token ─────────────────────────────────────── */
-
-export interface SpotifyToken {
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt: number;
-  userName?: string;
-  scope?: string;
-}
-
-export async function getSpotifyToken(userId: string): Promise<SpotifyToken | null> {
-  return await getSetting<SpotifyToken | null>(userId, "spotify", null);
-}
-
-export async function setSpotifyToken(userId: string, token: SpotifyToken | null) {
-  await setSetting(userId, "spotify", token);
-}

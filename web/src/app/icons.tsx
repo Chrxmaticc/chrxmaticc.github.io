@@ -147,8 +147,8 @@ export function Icon({
 /** Chromed pfp. Dark tile with the profile picture drawn in white braille text. */
 export function ChromedMark({ size = 32, className }: { size?: number; className?: string }) {
   const rows = PFP_BRAILLE_ROWS.length;
-  const fontSize = 5.45;
-  const lineHeight = 5.95;
+  const fontSize = 9.6;
+  const lineHeight = 10.4;
   const startY = (64 - rows * lineHeight) / 2 + fontSize * 0.8;
   return (
     <svg className={className} width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
@@ -158,6 +158,9 @@ export function ChromedMark({ size = 32, className }: { size?: number; className
         y={startY}
         textAnchor="middle"
         fill="#f7f3ea"
+        stroke="#f7f3ea"
+        strokeWidth="0.55"
+        strokeLinejoin="round"
         fontSize={fontSize}
         fontWeight="400"
         fontFamily="'DejaVu Sans Mono', 'Apple Braille', 'Segoe UI Symbol', 'Noto Sans Symbols 2', monospace"

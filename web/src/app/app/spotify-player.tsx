@@ -1,80 +1,183 @@
 "use client";
 
-// Spotify in the app: one provider owns the Web Playback SDK player and playback state.
-// The header dock and the Music tab read the same state, so music keeps playing while you chat.
+// Music in the app. No Spotify login, no OAuth scopes and no Web Playback SDK.
+// Search runs on /api/spotify/search (server app key), playback runs in the official Spotify embed.
+// The circular disc is our own player look; the embed card is what actually plays.
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Icon } from "../icons";
 import { api } from "./shared";
 
-declare global {
-  interface Window {
-    Spotify?: any;
-    onSpotifyWebPlaybackSDKReady?: () => void;
+export type SpotifyKind = "track" | "album" | "playlist";
+
+export interface SpotifyPick {
+  id: string;
+  type: SpotifyKind;
+  name: string;
+  artist: string;
+  image: string;
+  url: string;
+  embedUrl: string;
+}
+
+const NOW_KEY = "chromed.spotify.now";
+const RECENT_KEY = "chromed.spotify.recent";
+const KINDS: SpotifyKind[] = ["track", "album", "playlist"];
+
+function embedFor(kind: SpotifyKind, id: string): string {
+  return `https://open.spotify.com/embed/${kind}/${id}?utm_source=generator&theme=0`;
+}
+
+export function normalizePick(v: any): SpotifyPick | null {
+  if (!v || typeof v !== "object") return null;
+  const id = String(v.id || "").trim();
+  const type = String(v.type || "").toLowerCase() as SpotifyKind;
+  const name = String(v.name || "").trim();
+  if (!id || !name || !KINDS.includes(type)) return null;
+  return {
+    id,
+    type,
+    name,
+    artist: String(v.artist || ""),
+    image: String(v.image || ""),
+    url: String(v.url || `https://open.spotify.com/${type}/${id}`),
+    embedUrl: embedFor(type, id),
+  };
+}
+
+/* ── tiny module store so chat code can publish a pick without hooks ── */
+
+let currentPick: SpotifyPick | null = null;
+let storeLoaded = false;
+const listeners = new Set<() => void>();
+
+function readStoredNow(): SpotifyPick | null {
+  try {
+    return normalizePick(JSON.parse(localStorage.getItem(NOW_KEY) || "null"));
+  } catch {
+    return null;
   }
 }
 
-interface Playback {
-  isPlaying: boolean;
-  track: string;
-  artists: string;
-  album: string;
-  image: string;
-  url: string;
-  progressMs: number;
-  durationMs: number;
-  device: string;
-  deviceId: string;
-  deviceType: string;
-  volume: number | null;
-  shuffle: boolean;
-  repeat: string;
+function readRecent(): SpotifyPick[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set<string>();
+    const out: SpotifyPick[] = [];
+    for (const item of raw) {
+      const p = normalizePick(item);
+      if (!p) continue;
+      const key = `${p.type}:${p.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(p);
+      if (out.length >= 8) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
-interface TrackResult {
-  track: string;
-  artists: string;
-  album: string;
-  image: string;
-  durationMs: number;
-  uri: string;
-  url: string;
+export function getSpotifyNow(): SpotifyPick | null {
+  if (!storeLoaded && typeof window !== "undefined") {
+    currentPick = readStoredNow();
+    storeLoaded = true;
+  }
+  return currentPick;
 }
 
-interface DeviceRow {
-  id: string;
-  name: string;
-  type: string;
-  active: boolean;
-  volume: number | null;
-  restricted?: boolean;
+export function getSpotifyRecent(): SpotifyPick[] {
+  if (typeof window === "undefined") return [];
+  return readRecent();
 }
 
-type SdkState = "idle" | "loading" | "ready" | "error";
+export function setSpotifyNow(pick: SpotifyPick | null) {
+  const clean = normalizePick(pick);
+  currentPick = clean;
+  storeLoaded = true;
+  try {
+    if (clean) localStorage.setItem(NOW_KEY, JSON.stringify(clean));
+    else localStorage.removeItem(NOW_KEY);
+    if (clean) {
+      const next = [clean, ...readRecent().filter((x) => !(x.type === clean.type && x.id === clean.id))].slice(0, 8);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    }
+  } catch {}
+  listeners.forEach((fn) => fn());
+}
+
+export async function searchSpotify(query: string, type: string = "any"): Promise<SpotifyPick> {
+  const q = String(query || "").trim();
+  if (!q) throw new Error("say which song, album or playlist to play.");
+  const res = await fetch(`/api/spotify/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type || "any")}`, { cache: "no-store" });
+  const d: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d?.error || `Spotify search failed (${res.status})`);
+  const pick = normalizePick(d);
+  if (!pick) throw new Error("Spotify did not return a playable result.");
+  return pick;
+}
+
+/** Search /api/spotify/search, then publish the result as the current pick. */
+export async function spotifyPlayQuery(query: string, type: string = "any"): Promise<SpotifyPick> {
+  const pick = await searchSpotify(query, type);
+  setSpotifyNow(pick);
+  return pick;
+}
+
+/** Read a spotify tool result (JSON from the agent tool) into a pick. */
+export function pickFromToolResult(result: string): SpotifyPick | null {
+  try {
+    const d = JSON.parse(String(result || ""));
+    if (!d || d.ok === false || !d.id) return null;
+    return normalizePick({ id: d.id, type: d.type, name: d.name, artist: d.artist, embedUrl: d.embedUrl });
+  } catch {
+    return null;
+  }
+}
+
+/** Newest Spotify result in a chat message's tool steps, if any. */
+export function findSpotifyPick(steps?: { tool: string; result: string }[]): SpotifyPick | null {
+  if (!steps?.length) return null;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i];
+    if (s?.tool === "spotify" && s.result) {
+      const p = pickFromToolResult(s.result);
+      if (p) return p;
+    }
+  }
+  return null;
+}
+
+function useNowPick(): SpotifyPick | null {
+  const [pick, setPick] = useState<SpotifyPick | null>(null);
+  useEffect(() => {
+    const sync = () => setPick(getSpotifyNow());
+    sync();
+    listeners.add(sync);
+    return () => {
+      listeners.delete(sync);
+    };
+  }, []);
+  return pick;
+}
+
+/* ── provider ─────────────────────────────────────────── */
 
 interface SpotifyCtxValue {
   info: any;
-  pb: Playback | null;
-  position: number;
   loading: boolean;
-  busy: string;
-  err: string;
-  msg: string;
-  results: TrackResult[];
+  now: SpotifyPick | null;
+  recent: SpotifyPick[];
   searching: boolean;
-  searched: boolean;
-  devices: DeviceRow[];
-  sdk: SdkState;
-  sdkErr: string;
-  webDeviceId: string;
+  err: string;
+  setErr: (v: string) => void;
+  search: (q: string, type?: string) => Promise<SpotifyPick | null>;
+  play: (q: string, type?: string) => Promise<SpotifyPick | null>;
+  select: (p: SpotifyPick | null) => void;
+  clear: () => void;
   refresh: () => Promise<void>;
-  control: (action: string, extra?: Record<string, unknown>) => Promise<any>;
-  togglePlay: () => Promise<any>;
-  seekTo: (ms: number) => Promise<any>;
-  search: (q: string) => Promise<void>;
-  playTrack: (uri: string) => Promise<void>;
-  loadDevices: () => Promise<void>;
-  disconnect: () => Promise<void>;
 }
 
 const Ctx = createContext<SpotifyCtxValue | null>(null);
@@ -85,434 +188,195 @@ export function useSpotify(): SpotifyCtxValue {
   return c;
 }
 
-const PLAYBACK_ACTIONS = ["play", "pause", "next", "previous", "play_uri", "seek", "volume", "shuffle", "repeat", "queue", "play_query"];
-
-function fmtTime(ms: number): string {
-  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, "0")}`;
-}
-
 export function SpotifyProvider({ children }: { children: React.ReactNode }) {
   const [info, setInfo] = useState<any>(null);
-  const [pb, setPb] = useState<Playback | null>(null);
-  const [position, setPosition] = useState(0);
-  const [err, setErr] = useState("");
-  const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState("");
-  const [results, setResults] = useState<TrackResult[]>([]);
+  const [recent, setRecent] = useState<SpotifyPick[]>([]);
   const [searching, setSearching] = useState(false);
-  const [searched, setSearched] = useState(false);
-  const [devices, setDevices] = useState<DeviceRow[]>([]);
-  const [sdk, setSdk] = useState<SdkState>("idle");
-  const [sdkErr, setSdkErr] = useState("");
-  const [webDeviceId, setWebDeviceId] = useState("");
-
-  const playerRef = useRef<any>(null);
-  const webDeviceRef = useRef("");
-  const sdkStartedRef = useRef(false);
-
-  const applyPb = useCallback((next: Playback | null) => {
-    setPb(next);
-    if (next && typeof next.progressMs === "number") setPosition(next.progressMs);
-  }, []);
+  const [err, setErr] = useState("");
+  const now = useNowPick();
 
   const load = useCallback(async () => {
     try {
       const d = await api("/api/apps/spotify");
       setInfo(d);
-      if (d.playback) {
-        applyPb(d.playback as Playback);
-      } else if (webDeviceRef.current) {
-        setPb((prev) => (prev ? { ...prev, isPlaying: false } : prev));
-      } else {
-        applyPb(null);
-        setPosition(0);
-      }
-      if (d.connected && d.streamingScope) setErr("");
     } catch (e: any) {
-      setErr(e.message || "could not load Spotify");
+      setErr(e?.message || "could not load Spotify");
     }
-  }, [applyPb]);
+  }, []);
 
   useEffect(() => {
     void load();
-    const iv = setInterval(() => {
-      if (document.visibilityState !== "hidden") void load();
-    }, 5000);
-    const onRefresh = () => void load();
-    window.addEventListener("chromed-spotify-refresh", onRefresh);
-    return () => {
-      clearInterval(iv);
-      window.removeEventListener("chromed-spotify-refresh", onRefresh);
-    };
   }, [load]);
 
-  // Tick the progress bar while a track plays. Polls correct any drift.
   useEffect(() => {
-    if (!pb?.isPlaying) return;
-    const iv = setInterval(() => {
-      setPosition((p) => {
-        const dur = pb.durationMs || 0;
-        const next = p + 1000;
-        return dur ? Math.min(dur, next) : next;
-      });
-    }, 1000);
-    return () => clearInterval(iv);
-  }, [pb?.isPlaying, pb?.durationMs]);
+    setRecent(getSpotifyRecent());
+  }, [now]);
 
-  // Start the browser Spotify player once Spotify is connected with the streaming scope.
-  useEffect(() => {
-    if (!info?.connected || !info?.streamingScope) return;
-    if (sdkStartedRef.current) return;
-    sdkStartedRef.current = true;
-    setSdk("loading");
-    setSdkErr("");
-
-    const start = () => {
-      if (playerRef.current || !window.Spotify) return;
-      let devId = "";
-      const player = new window.Spotify.Player({
-        name: "chromed web",
-        getOAuthToken: (cb: (token: string) => void) => {
-          fetch("/api/apps/spotify/token", { cache: "no-store" })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((d) => {
-              if (d?.accessToken) cb(d.accessToken);
-              else {
-                setSdk("error");
-                setSdkErr("Spotify login expired for the browser player. Reconnect Spotify below.");
-              }
-            })
-            .catch(() => {
-              setSdk("error");
-              setSdkErr("Could not get a Spotify token for the browser player.");
-            });
-        },
-        volume: 0.8,
-      });
-      playerRef.current = player;
-
-      player.addListener("ready", ({ device_id }: { device_id: string }) => {
-        devId = device_id;
-        webDeviceRef.current = device_id;
-        setWebDeviceId(device_id);
-        setSdk("ready");
-        setSdkErr("");
-        try {
-          localStorage.setItem("chromed.spotify.device", device_id);
-        } catch {}
-      });
-      player.addListener("not_ready", () => {
-        webDeviceRef.current = "";
-        setWebDeviceId("");
-        setSdk("loading");
-      });
-      player.addListener("player_state_changed", (state: any) => {
-        if (!state) return;
-        const tr = state.track_window?.current_track;
-        if (!tr) {
-          setPb((prev) => (prev ? { ...prev, isPlaying: false } : prev));
-          return;
-        }
-        const images: any[] = tr.album?.images || [];
-        setPb((prev) => ({
-          isPlaying: !state.paused,
-          track: tr.name || "",
-          artists: (tr.artists || []).map((a: any) => a.name).filter(Boolean).join(", "),
-          album: tr.album?.name || "",
-          image: images[1]?.url || images[0]?.url || "",
-          url: prev?.url || "",
-          progressMs: Number(state.position) || 0,
-          durationMs: Number(state.duration) || 0,
-          device: "this browser",
-          deviceId: devId || webDeviceRef.current,
-          deviceType: "Computer",
-          volume: prev?.volume ?? null,
-          shuffle: Boolean(state.shuffle),
-          repeat: state.repeat_mode === 2 ? "track" : state.repeat_mode === 1 ? "context" : "off",
-        }));
-        setPosition(Number(state.position) || 0);
-      });
-      const onError = (kind: string) => ({ message }: { message?: string }) => {
-        if (kind === "account_error") {
-          setSdk("error");
-          setSdkErr("Spotify Premium is needed to play music in this browser. Controls still work on your other Spotify devices.");
-        } else if (kind === "authentication_error") {
-          setSdk("error");
-          setSdkErr("Spotify login expired for the browser player. Reconnect Spotify below.");
-        } else if (kind === "initialization_error") {
-          setSdk("error");
-          setSdkErr(message || "The browser player could not start. A content blocker may be blocking Spotify.");
-        }
-      };
-      player.addListener("initialization_error", onError("initialization_error"));
-      player.addListener("authentication_error", onError("authentication_error"));
-      player.addListener("account_error", onError("account_error"));
-      player.addListener("playback_error", ({ message }: { message?: string }) => {
-        setSdkErr(message ? `Playback error: ${message}` : "Playback error.");
-      });
-      player.connect();
-    };
-
-    if (window.Spotify) {
-      start();
-      return;
-    }
-    window.onSpotifyWebPlaybackSDKReady = start;
-    let script = document.getElementById("spotify-web-playback-sdk") as HTMLScriptElement | null;
-    if (!script) {
-      script = document.createElement("script");
-      script.id = "spotify-web-playback-sdk";
-      script.src = "https://sdk.scdn.co/spotify-player.js";
-      script.async = true;
-      script.onerror = () => {
-        setSdk("error");
-        setSdkErr("Could not load the Spotify player script. A content blocker may be blocking sdk.scdn.co.");
-      };
-      document.body.appendChild(script);
-    }
-  }, [info?.connected, info?.streamingScope]);
-
-  // Stop the browser player when the app unmounts.
-  useEffect(() => {
-    return () => {
-      try {
-        playerRef.current?.disconnect();
-      } catch {}
-      playerRef.current = null;
-      webDeviceRef.current = "";
-      try {
-        localStorage.removeItem("chromed.spotify.device");
-      } catch {}
-    };
-  }, []);
-
-  const control = useCallback(
-    async (action: string, extra: Record<string, unknown> = {}) => {
-      setBusy(action);
-      setErr("");
-      setMsg("");
-      const body: Record<string, unknown> = { ...extra, action };
-      if (!("deviceId" in extra) && webDeviceRef.current && PLAYBACK_ACTIONS.includes(action)) {
-        body.deviceId = webDeviceRef.current;
-      }
-      try {
-        const d = await api("/api/apps/spotify", { method: "POST", body: JSON.stringify(body) });
-        if (d?.error) setErr(String(d.error));
-        else if (d?.message) setMsg(String(d.message));
-        await load();
-        return d;
-      } catch (e: any) {
-        setErr(e.message || "Spotify action failed");
-        return { error: e.message || "Spotify action failed" };
-      } finally {
-        setBusy("");
-      }
-    },
-    [load]
-  );
-
-  const togglePlay = useCallback(async () => {
-    if (busy) return;
-    if (pb?.isPlaying) return control("pause");
-    if (!pb) {
-      setErr("Search for a song below and pick one to start playing in this browser.");
-      return;
-    }
-    if (webDeviceRef.current && pb.deviceId !== webDeviceRef.current) {
-      const moved = await control("transfer", { deviceId: webDeviceRef.current, play: true });
-      if (moved?.ok) return moved;
-      return moved;
-    }
-    return control("play");
-  }, [busy, pb, control]);
-
-  const seekTo = useCallback(
-    async (ms: number) => {
-      const value = Math.max(0, Math.round(ms));
-      setPosition(value);
-      setPb((prev) => (prev ? { ...prev, progressMs: value } : prev));
-      return control("seek", { value });
-    },
-    [control]
-  );
-
-  const search = useCallback(async (q: string) => {
-    const query = String(q || "").trim();
-    if (!query) return;
+  const search = useCallback(async (q: string, type: string = "any") => {
     setSearching(true);
     setErr("");
-    setSearched(true);
     try {
-      const d = await api("/api/apps/spotify", { method: "POST", body: JSON.stringify({ action: "search", query }) });
-      if (d?.error) {
-        setErr(String(d.error));
-        setResults([]);
-      } else {
-        setResults(Array.isArray(d?.results) ? d.results : []);
-      }
+      const pick = await searchSpotify(q, type);
+      setRecent(getSpotifyRecent());
+      return pick;
     } catch (e: any) {
-      setErr(e.message || "search failed");
-      setResults([]);
+      setErr(e?.message || "Spotify search failed");
+      return null;
     } finally {
       setSearching(false);
     }
   }, []);
 
-  const playTrack = useCallback(
-    async (uri: string) => {
-      if (!uri) return;
-      await control("play_uri", { uri });
+  const play = useCallback(
+    async (q: string, type: string = "any") => {
+      setSearching(true);
+      setErr("");
+      try {
+        const pick = await spotifyPlayQuery(q, type);
+        setRecent(getSpotifyRecent());
+        return pick;
+      } catch (e: any) {
+        setErr(e?.message || "Spotify search failed");
+        return null;
+      } finally {
+        setSearching(false);
+      }
     },
-    [control]
+    []
   );
 
-  const loadDevices = useCallback(async () => {
-    try {
-      const d = await api("/api/apps/spotify", { method: "POST", body: JSON.stringify({ action: "devices" }) });
-      if (d?.error) {
-        setDevices([]);
-        return;
-      }
-      setDevices(Array.isArray(d?.devices) ? d.devices : []);
-    } catch {
-      setDevices([]);
-    }
+  const select = useCallback((p: SpotifyPick | null) => {
+    setErr("");
+    setSpotifyNow(p);
+    setRecent(getSpotifyRecent());
   }, []);
 
-  const disconnect = useCallback(async () => {
-    try {
-      await api("/api/apps/spotify", { method: "DELETE" });
-    } catch (e: any) {
-      setErr(e.message || "could not disconnect Spotify");
-      return;
-    }
-    try {
-      playerRef.current?.disconnect();
-    } catch {}
-    playerRef.current = null;
-    sdkStartedRef.current = false;
-    webDeviceRef.current = "";
-    setWebDeviceId("");
-    setSdk("idle");
-    setSdkErr("");
-    try {
-      localStorage.removeItem("chromed.spotify.device");
-    } catch {}
-    setErr("");
-    setMsg("");
-    setResults([]);
-    setDevices([]);
-    applyPb(null);
-    setPosition(0);
-    await load();
-  }, [applyPb, load]);
+  const clear = useCallback(() => setSpotifyNow(null), []);
 
   const value = useMemo<SpotifyCtxValue>(
     () => ({
       info,
-      pb,
-      position,
       loading: !info,
-      busy,
-      err,
-      msg,
-      results,
+      now,
+      recent,
       searching,
-      searched,
-      devices,
-      sdk,
-      sdkErr,
-      webDeviceId,
-      refresh: load,
-      control,
-      togglePlay,
-      seekTo,
+      err,
+      setErr,
       search,
-      playTrack,
-      loadDevices,
-      disconnect,
+      play,
+      select,
+      clear,
+      refresh: load,
     }),
-    [info, pb, position, busy, err, msg, results, searching, searched, devices, sdk, sdkErr, webDeviceId, load, control, togglePlay, seekTo, search, playTrack, loadDevices, disconnect]
+    [info, now, recent, searching, err, search, play, select, clear, load]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
+/* ── circular player pieces ───────────────────────────── */
+
+/** Our own player look: a round record with the cover art as the label. */
+export function CircularDisc({ pick, size = 228 }: { pick: SpotifyPick | null; size?: number }) {
+  const initial = pick?.name?.trim().charAt(0).toUpperCase() || "";
+  return (
+    <div className={`sp-disc ${pick ? "has" : ""}`} style={{ width: size, height: size }}>
+      <div className="sp-grooves" aria-hidden="true" />
+      <div className="sp-disc-art">
+        {pick?.image ? (
+          <img src={pick.image} alt="" />
+        ) : pick ? (
+          initial ? <span className="sp-disc-letter">{initial}</span> : <Icon name="music" size={34} />
+        ) : (
+          <Icon name="music" size={36} />
+        )}
+      </div>
+      <span className="sp-hole" aria-hidden="true" />
+    </div>
+  );
+}
+
+const KIND_LABEL: Record<SpotifyKind, string> = { track: "song", album: "album", playlist: "playlist" };
+
+export function embedHeight(type: SpotifyKind): number {
+  return type === "track" ? 152 : 380;
+}
+
+/** Official Spotify embed iframe. Users press Play right in the widget. */
+export function SpotifyFrame({ pick, className = "sp-frame" }: { pick: SpotifyPick; className?: string }) {
+  return (
+    <iframe
+      key={pick.embedUrl}
+      className={className}
+      src={pick.embedUrl}
+      title={`Spotify player: ${pick.name}`}
+      width="100%"
+      height={embedHeight(pick.type)}
+      frameBorder="0"
+      allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+      loading="lazy"
+      referrerPolicy="strict-origin-when-cross-origin"
+    />
+  );
+}
+
+/** Spotify player card shown in chat replies (from the agent tool or /music commands). */
+export function SpotifyEmbedCard({ pick }: { pick: SpotifyPick }) {
+  return (
+    <div className="sp-card">
+      <div className="sp-card-head">
+        <span className="sp-card-badge">
+          <Icon name="music" size={13} />
+        </span>
+        <div className="sp-card-meta">
+          <b>{pick.name}</b>
+          <small>{[KIND_LABEL[pick.type], pick.artist].filter(Boolean).join(" · ")}</small>
+        </div>
+        <a className="sp-card-link" href={pick.url} target="_blank" rel="noreferrer" title="Open in Spotify">
+          <Icon name="external" size={13} /> open
+        </a>
+      </div>
+      <SpotifyFrame pick={pick} className="sp-card-frame" />
+      <div className="sp-card-foot">press play on the Spotify player above · no login needed</div>
+    </div>
+  );
+}
+
 /** Compact player chip in the app header. Opens the Music tab. */
 export function MusicDock({ onOpen }: { onOpen: () => void }) {
   const s = useSpotify();
-  if (!s.info?.connected) return null;
-  const text = s.pb ? `${s.pb.track}${s.pb.artists ? ` — ${s.pb.artists}` : ""}` : "music";
+  if (!s.now) return null;
+  const text = `${s.now.name}${s.now.artist ? ` — ${s.now.artist}` : ""}`;
   return (
-    <button type="button" className="music-dock" onClick={onOpen} title="Open Music">
-      {s.pb?.image ? (
-        <img src={s.pb.image} alt="" />
-      ) : (
-        <span className="music-dock-ico">
-          <Icon name="music" size={13} />
-        </span>
-      )}
-      <span>{text}</span>
-      {s.pb && (
-        <Icon name={s.pb.isPlaying ? "pause" : "play"} size={12} />
-      )}
+    <button type="button" className="music-dock sp-dock" onClick={onOpen} title="Open Music">
+      <span className="sp-dock-disc">
+        {s.now.image ? <img src={s.now.image} alt="" /> : <Icon name="music" size={12} />}
+      </span>
+      <span className="sp-dock-text">{text}</span>
+      <Icon name="play" size={11} />
     </button>
   );
 }
 
-function sdkLabel(s: SdkState): string {
-  if (s === "ready") return "in-browser player ready";
-  if (s === "loading") return "starting browser player…";
-  if (s === "error") return "browser player off";
-  return "browser player idle";
-}
-
-/** Music tab: full player, in-browser playback, search, devices and command hints. */
+/** Music tab: round custom player, official Spotify embed, search and chat hints. */
 export function MusicPanel() {
   const s = useSpotify();
   const [q, setQ] = useState("");
-  const [vol, setVol] = useState(80);
-  const [seekPos, setSeekPos] = useState<number | null>(null);
+  const [kind, setKind] = useState<SpotifyKind>("track");
   const [copied, setCopied] = useState("");
 
-  const pb = s.pb;
-  const playingHere = Boolean(pb && s.webDeviceId && pb.deviceId === s.webDeviceId);
-  const dur = pb?.durationMs || 0;
-  const shownPos = Math.min(dur || Number.MAX_SAFE_INTEGER, Math.max(0, seekPos ?? s.position));
-  const pct = dur ? Math.min(100, Math.round((shownPos / dur) * 1000) / 10) : 0;
-
-  useEffect(() => {
-    if (pb?.volume != null) setVol(pb.volume);
-  }, [pb?.volume]);
-
-  useEffect(() => {
-    if (s.info?.connected) void s.loadDevices();
-  }, [s.info?.connected, s.loadDevices]);
-
-  useEffect(() => {
-    if (!pb) setSeekPos(null);
-  }, [pb]);
-
-  const commitSeek = () => {
-    if (seekPos == null || !pb || !dur) return;
-    const ms = seekPos;
-    setSeekPos(null);
-    void s.seekTo(ms);
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!q.trim() || s.searching) return;
+    void s.play(q, kind).then((pick) => {
+      if (pick) setQ("");
+    });
   };
 
-  const cycleRepeat = () => {
-    const cur = pb?.repeat || "off";
-    const next = cur === "off" ? "context" : cur === "context" ? "track" : "off";
-    void s.control("repeat", { value: next });
-  };
-
-  const copy = async (text: string, tag: string) => {
+  const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(tag);
+      setCopied(text);
       setTimeout(() => setCopied(""), 1600);
     } catch {}
   };
@@ -522,353 +386,199 @@ export function MusicPanel() {
       <div className="page">
         <div className="page-inner music-panel">
           <h2>Music</h2>
-          <p className="page-lead">loading Spotify…</p>
+          <p className="page-lead">loading the player…</p>
         </div>
       </div>
     );
   }
 
   const configured = Boolean(s.info?.configured);
-  const connected = Boolean(s.info?.connected);
+  const now = s.now;
 
   return (
     <div className="page">
       <div className="page-inner music-panel">
         <h2>Music</h2>
         <p className="page-lead">
-          Lock in. Play Spotify right in this tab, then keep chatting while it runs. In chat, <code>/music play daft punk</code>,{" "}
-          <code>/music pause</code> or <code>/music next</code> work without the AI.
+          Songs, albums and playlists from Spotify, right in this tab. No Spotify login, no Premium and no Spotify app. Search below or type{" "}
+          <code>/music play daft punk</code> in chat. Press play on the Spotify card to listen.
         </p>
 
         {!configured && (
-          <div className="dc-card">
+          <div className="dc-card sp-setup">
             <h3>
               <Icon name="music" size={18} /> Spotify is not set up on this server yet
             </h3>
             <p className="dc-desc">
-              In the Spotify Developer Dashboard, make an app and add this redirect URL: <code>{s.info?.redirectUri || "https://chrom.ing.wales/api/apps/spotify/callback"}</code>. On Vercel add{" "}
-              <code>SPOTIFY_CLIENT_ID</code> and <code>SPOTIFY_CLIENT_SECRET</code>, and set <code>APP_URL</code> to{" "}
-              <code>https://chrom.ing.wales</code>. Then come back here.
+              In the Spotify Developer Dashboard, make an app, then add <code>SPOTIFY_CLIENT_ID</code> and <code>SPOTIFY_CLIENT_SECRET</code> on
+              Vercel. No redirect URL and no Spotify login are needed.
             </p>
           </div>
         )}
 
-        {configured && !connected && (
-          <div className="music-connect">
-            <div className="music-connect-art">
-              <Icon name="music" size={30} />
-            </div>
-            <div>
-              <b>Connect Spotify to lock in.</b>
-              <p>
-                Play music in this tab, search songs, move playback between devices, and run <code>/music</code> commands. In-browser playback needs Spotify Premium; controlling another Spotify device works on Free too.
-              </p>
-            </div>
-            <a className="btn pri" href="/api/apps/spotify/start">
-              <Icon name="music" size={15} /> connect Spotify
-            </a>
-          </div>
-        )}
-
-        {configured && connected && (
+        {configured && (
           <>
-            {!s.info?.streamingScope && (
-              <div className="music-warn">
-                <Icon name="alert" size={15} />
-                <span>This Spotify login does not include in-browser playback yet. Reconnect Spotify once to turn it on.</span>
-                <a href="/api/apps/spotify/start">reconnect Spotify</a>
-              </div>
-            )}
-            {s.sdkErr && (
-              <div className="music-warn">
-                <Icon name="alert" size={15} />
-                <span>{s.sdkErr}</span>
-                {s.sdk === "error" && s.info?.streamingScope && (
-                  <a href="/api/apps/spotify/start">reconnect Spotify</a>
-                )}
-              </div>
-            )}
-
-            <section className="music-now" aria-label="Now playing">
-              {pb?.image ? (
-                <div className="music-now-top">
-                  <img className="music-art" src={pb.image} alt="" />
-                  <div className="music-now-meta">
-                    <span className="music-kicker">
-                      <i className={pb.isPlaying ? "" : "paused"} /> {pb.isPlaying ? "now playing" : "paused"}
-                    </span>
-                    <h3>{pb.url ? <a href={pb.url} target="_blank" rel="noreferrer">{pb.track}</a> : pb.track}</h3>
-                    <div className="music-artists">{pb.artists}</div>
-                    {pb.album && <div className="music-album">{pb.album}</div>}
-                    <div className="music-badges">
-                      <span className={`music-badge ${playingHere ? "on" : ""}`}>
-                        <Icon name={playingHere ? "music" : "cpu"} size={12} />
-                        {playingHere ? "playing in this tab" : pb.device ? pb.device : "no device"}
-                      </span>
-                      <span className={`music-badge ${s.sdk === "ready" ? "on" : ""}`}>{sdkLabel(s.sdk)}</span>
-                      {pb.shuffle && <span className="music-badge on">shuffle</span>}
-                      {pb.repeat !== "off" && <span className="music-badge on">repeat {pb.repeat}</span>}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="music-now-top">
-                  <div className="music-art ph">
-                    <Icon name="music" size={40} />
-                  </div>
-                  <div className="music-now-meta">
-                    <span className="music-kicker">
-                      <i className="paused" /> nothing playing right now
-                    </span>
-                    <h3>ready when you are.</h3>
-                    <div className="music-artists">
-                      {s.sdk === "ready"
-                        ? "Search for a song below and pick one. It plays right in this tab."
-                        : "Start a song on any Spotify device, or connect the browser player and search below."}
-                    </div>
-                    <div className="music-badges">
-                      <span className={`music-badge ${s.sdk === "ready" ? "on" : ""}`}>{sdkLabel(s.sdk)}</span>
-                      <span className="music-badge">connected as {s.info?.userName || "Spotify user"}</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="music-progress">
-                <input
-                  type="range"
-                  className="music-range"
-                  min={0}
-                  max={dur || 1}
-                  step={1000}
-                  value={dur ? shownPos : 0}
-                  disabled={!pb || !dur}
-                  onChange={(e) => setSeekPos(Number(e.target.value))}
-                  onPointerUp={commitSeek}
-                  onKeyUp={(e) => {
-                    if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(e.key)) commitSeek();
-                  }}
-                  style={{ "--pct": `${pct}%` } as React.CSSProperties}
-                  aria-label="Seek"
-                />
-                <div className="music-times">
-                  <span>{fmtTime(shownPos)}</span>
-                  <span>{dur ? fmtTime(dur) : "0:00"}</span>
-                </div>
-              </div>
-
-              <div className="music-controls">
-                <button
-                  type="button"
-                  className={`music-btn ${pb?.shuffle ? "on" : ""}`}
-                  onClick={() => void s.control("shuffle", { value: !pb?.shuffle })}
-                  disabled={Boolean(s.busy) || !pb}
-                  title="Shuffle"
-                  aria-label="Shuffle"
-                  aria-pressed={Boolean(pb?.shuffle)}
-                >
-                  <Icon name="shuffle" size={16} />
-                </button>
-                <button type="button" className="music-btn" onClick={() => void s.control("previous")} disabled={Boolean(s.busy)} title="Previous track" aria-label="Previous track">
-                  <Icon name="back" size={17} />
-                </button>
-                <button
-                  type="button"
-                  className="music-btn big"
-                  onClick={() => void s.togglePlay()}
-                  disabled={Boolean(s.busy)}
-                  title={pb?.isPlaying ? "Pause" : "Play"}
-                  aria-label={pb?.isPlaying ? "Pause" : "Play"}
-                >
-                  <Icon name={pb?.isPlaying ? "pause" : "play"} size={22} />
-                </button>
-                <button type="button" className="music-btn" onClick={() => void s.control("next")} disabled={Boolean(s.busy)} title="Next track" aria-label="Next track">
-                  <Icon name="skip" size={17} />
-                </button>
-                <button
-                  type="button"
-                  className={`music-btn ${pb?.repeat && pb.repeat !== "off" ? "on" : ""}`}
-                  onClick={cycleRepeat}
-                  disabled={Boolean(s.busy) || !pb}
-                  title={`Repeat: ${pb?.repeat || "off"}`}
-                  aria-label={`Repeat: ${pb?.repeat || "off"}`}
-                >
-                  <Icon name="repeat" size={16} />
-                </button>
-                <div className="music-vol">
-                  <Icon name="volume" size={15} />
-                  <input
-                    type="range"
-                    className="music-range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={vol}
-                    disabled={Boolean(s.busy) || !connected}
-                    onChange={(e) => setVol(Number(e.target.value))}
-                    onPointerUp={() => void s.control("volume", { value: vol })}
-                    onKeyUp={(e) => {
-                      if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(e.key)) void s.control("volume", { value: vol });
-                    }}
-                    style={{ "--pct": `${Math.min(100, Math.max(0, vol))}%` } as React.CSSProperties}
-                    aria-label="Volume"
-                  />
-                </div>
-              </div>
-
-              <div className="music-actions">
-                {s.sdk === "ready" && pb && !playingHere && (
-                  <button type="button" className="btn pri sm" onClick={() => void s.control("transfer", { deviceId: s.webDeviceId, play: Boolean(pb) })} disabled={Boolean(s.busy)}>
-                    <Icon name="music" size={14} /> play in this tab
+            <form className="sp-search" onSubmit={submit} aria-label="Search Spotify">
+              <div className="sp-kinds" role="group" aria-label="Result type">
+                {KINDS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={kind === k ? "on" : ""}
+                    onClick={() => setKind(k)}
+                    aria-pressed={kind === k}
+                  >
+                    {KIND_LABEL[k]}
                   </button>
-                )}
-                <button type="button" className="btn sm" onClick={() => void s.refresh()} disabled={Boolean(s.busy)}>
-                  <Icon name="refresh" size={14} /> refresh
-                </button>
-                <button type="button" className="btn sm" onClick={() => { void s.loadDevices(); }} disabled={Boolean(s.busy)}>
-                  <Icon name="cpu" size={14} /> devices
-                </button>
-                <button type="button" className="btn sm" onClick={() => void s.disconnect()} disabled={Boolean(s.busy)}>
-                  <Icon name="x" size={14} /> disconnect
+                ))}
+              </div>
+              <div className="sp-input-row">
+                <Icon name="search" size={16} />
+                <input
+                  className="sp-input"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder={
+                    kind === "track"
+                      ? "song or artist, like daft punk"
+                      : kind === "album"
+                        ? "album name, like discovery"
+                        : "playlist name, like lofi beats"
+                  }
+                  aria-label="Search Spotify"
+                  autoComplete="off"
+                />
+                <button className="sp-go" type="submit" disabled={s.searching || !q.trim()} aria-label="Find and load">
+                  {s.searching ? <span className="sp-go-dot" /> : <Icon name="arrowRight" size={16} />}
                 </button>
               </div>
-
-              {(s.err || s.msg) && (
-                <p className={s.err ? "err" : ""} style={{ marginTop: 12, fontSize: 12.5, display: "flex", alignItems: "center", gap: 6 }}>
-                  <Icon name={s.err ? "alert" : "check"} size={13} /> {s.err || s.msg}
+              {s.err && (
+                <p className="err sp-err">
+                  <Icon name="alert" size={13} /> {s.err}
                 </p>
               )}
+            </form>
+
+            <section className="sp-stage" aria-label="Player">
+              <div className="sp-left">
+                <button
+                  type="button"
+                  className="sp-disc-btn"
+                  onClick={() => {
+                    if (now) document.getElementById("sp-embed-anchor")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }}
+                  title={now ? "Go to the Spotify player" : "Search for music"}
+                  aria-label={now ? "Go to the Spotify player" : "Search for music"}
+                >
+                  <CircularDisc pick={now} />
+                  <span className="sp-disc-play" aria-hidden="true">
+                    <Icon name="play" size={15} />
+                  </span>
+                </button>
+                <div className="sp-meta">
+                  {now ? (
+                    <>
+                      <span className="sp-kicker">{KIND_LABEL[now.type]} · spotify player</span>
+                      <h3>{now.name}</h3>
+                      {now.artist && <div className="sp-artist">{now.artist}</div>}
+                      <div className="sp-meta-actions">
+                        <a className="btn sm" href={now.url} target="_blank" rel="noreferrer">
+                          <Icon name="external" size={13} /> open in Spotify
+                        </a>
+                        <button type="button" className="btn sm" onClick={() => s.select(null)} title="Clear the player">
+                          <Icon name="x" size={13} /> clear
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="sp-kicker">nothing loaded yet</span>
+                      <h3>pick a song.</h3>
+                      <div className="sp-artist">Search above, or ask a bot in chat to play something.</div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="sp-right" id="sp-embed-anchor">
+                {now ? (
+                  <div className="sp-embed-wrap">
+                    <div className="sp-embed-head">
+                      <span className="sp-live-dot" aria-hidden="true" />
+                      <span>official spotify player</span>
+                      <em>press play below to listen</em>
+                    </div>
+                    <SpotifyFrame pick={now} />
+                  </div>
+                ) : (
+                  <div className="sp-empty">
+                    <div className="sp-empty-ring" aria-hidden="true">
+                      <Icon name="music" size={26} />
+                    </div>
+                    <b>the player will show up here.</b>
+                    <p>Search a song, album or playlist. Spotify&apos;s own player opens on this side and you press play on it.</p>
+                  </div>
+                )}
+              </div>
             </section>
 
+            {s.recent.length > 0 && (
+              <section className="sp-recent" aria-label="Recently opened">
+                <h4>recent</h4>
+                <div className="sp-recent-row">
+                  {s.recent.map((p) => (
+                    <button
+                      key={`${p.type}:${p.id}`}
+                      type="button"
+                      className={`sp-recent-item ${now?.type === p.type && now?.id === p.id ? "on" : ""}`}
+                      onClick={() => s.select(p)}
+                      title={`${p.name}${p.artist ? ` — ${p.artist}` : ""}`}
+                    >
+                      <span className="sp-recent-disc">
+                        {p.image ? <img src={p.image} alt="" /> : <Icon name="music" size={15} />}
+                      </span>
+                      <span className="sp-recent-meta">
+                        <b>{p.name}</b>
+                        <small>{p.artist || KIND_LABEL[p.type]}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
             <div className="music-cols">
-              <section className="music-box" aria-label="Search Spotify">
+              <section className="music-box" aria-label="Chat commands">
                 <h3>
-                  <Icon name="search" size={17} /> find a song
+                  <Icon name="command" size={17} /> chat commands
                 </h3>
-                <form
-                  className="music-search-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void s.search(q);
-                  }}
-                >
-                  <input
-                    className="inp"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    placeholder="song, artist or album…"
-                    aria-label="Search Spotify"
-                  />
-                  <button className="btn" type="submit" disabled={s.searching || !q.trim()}>
-                    <Icon name="search" size={14} /> {s.searching ? "searching…" : "search"}
-                  </button>
-                </form>
-                {s.results.length > 0 && (
-                  <div className="music-results">
-                    {s.results.map((r) => (
-                      <button
-                        key={r.uri || `${r.track}-${r.artists}`}
-                        type="button"
-                        className="music-result"
-                        onClick={() => void s.playTrack(r.uri)}
-                        disabled={Boolean(s.busy)}
-                        title={s.sdk === "ready" ? "Play in this tab" : "Play on the active Spotify device"}
-                      >
-                        {r.image ? <img src={r.image} alt="" /> : <span className="ph"><Icon name="music" size={16} /></span>}
-                        <div>
-                          <b>{r.track}</b>
-                          <small>
-                            {[r.artists, r.album].filter(Boolean).join(" · ")}
-                          </small>
-                        </div>
-                        <em>{r.durationMs ? fmtTime(r.durationMs) : ""}</em>
+                <div className="music-cmds">
+                  {[
+                    ["/music play <song>", "finds the top song and opens the player card in chat"],
+                    ["/music album <album>", "finds an album and opens the player card"],
+                    ["/music playlist <playlist>", "finds a playlist and opens the player card"],
+                    ["/music now", "opens the player card for the last pick"],
+                    ["/music help", "shows these commands"],
+                  ].map(([cmd, hint]) => (
+                    <div key={cmd} className="sp-cmd-row">
+                      <button type="button" className="link-btn sp-cmd" onClick={() => void copy(cmd)} title="Copy command">
+                        <code>{cmd}</code>
                       </button>
-                    ))}
-                  </div>
-                )}
-                {s.searched && !s.searching && s.results.length === 0 && (
-                  <p className="music-empty">No songs on that search. Try another artist or song name.</p>
-                )}
-                {!s.searched && (
-                  <p className="music-empty">
-                    {s.sdk === "ready"
-                      ? "Pick a result and it starts playing right here, in this tab."
-                      : "Results play on your active Spotify device. Reconnect Spotify if the browser player is off."}
-                  </p>
-                )}
+                      <span>{copied === cmd ? "copied" : hint}</span>
+                    </div>
+                  ))}
+                </div>
               </section>
 
-              <div style={{ display: "grid", gap: 14, alignContent: "start" }}>
-                <section className="music-box" aria-label="Spotify devices">
-                  <h3>
-                    <Icon name="cpu" size={17} /> devices
-                  </h3>
-                  {s.devices.length === 0 ? (
-                    <p className="music-empty">No open Spotify devices. The browser player shows up here once it is ready.</p>
-                  ) : (
-                    <div className="music-devices">
-                      {s.devices.map((d) => {
-                        const isWeb = Boolean(s.webDeviceId && d.id === s.webDeviceId);
-                        const active = Boolean(pb && d.id && pb.deviceId === d.id) || (isWeb && playingHere);
-                        return (
-                          <button
-                            key={d.id || d.name}
-                            type="button"
-                            className={`music-device ${active ? "active" : ""}`}
-                            onClick={() => void s.control("transfer", { deviceId: d.id, play: Boolean(pb && pb.isPlaying) })}
-                            disabled={Boolean(s.busy) || !d.id}
-                            title="Move playback to this device"
-                          >
-                            <Icon name={isWeb ? "music" : "cpu"} size={15} />
-                            <span className="grow">
-                              <b>{isWeb ? "this browser" : d.name}</b>
-                              <small>
-                                {isWeb ? "chromed web" : d.type ? d.type.toLowerCase() : "spotify"}
-                                {d.volume != null ? ` · ${d.volume}%` : ""}
-                              </small>
-                            </span>
-                            {active && <em>active</em>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-
-                <section className="music-box" aria-label="Chat commands">
-                  <h3>
-                    <Icon name="command" size={17} /> chat commands
-                  </h3>
-                  <div className="music-cmds">
-                    {[
-                      ["/music play <song>", "plays a song, here when the browser player is ready"],
-                      ["/music pause", "pauses playback"],
-                      ["/music next", "skips to the next track"],
-                      ["/music prev", "goes back a track"],
-                      ["/music queue <song>", "adds a song to the queue"],
-                      ["/music search <song>", "lists matching songs"],
-                      ["/music volume 60", "sets volume (0-100)"],
-                      ["/music shuffle on", "turns shuffle on or off"],
-                      ["/music repeat track", "off, context or track"],
-                      ["/music here", "moves playback to this browser"],
-                      ["/music now", "shows what is playing"],
-                    ].map(([cmd, hint]) => (
-                      <div key={cmd} style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-                        <button
-                          type="button"
-                          className="link-btn"
-                          style={{ background: "none", border: 0, padding: 0, cursor: "pointer", color: "var(--text)", textAlign: "left" }}
-                          onClick={() => void copy(cmd, cmd)}
-                          title="Copy command"
-                        >
-                          <code>{cmd}</code>
-                        </button>
-                        <span>{copied === cmd ? "copied" : hint}</span>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              </div>
+              <section className="music-box" aria-label="How it works">
+                <h3>
+                  <Icon name="chat" size={17} /> from chat
+                </h3>
+                <p className="music-empty">
+                  Ask a bot &quot;play daft punk&quot; and it uses the spotify tool. The site searches Spotify and drops the official player card
+                  into the reply. You press play on the card. No login, no scopes, no browser player.
+                </p>
+              </section>
             </div>
           </>
         )}

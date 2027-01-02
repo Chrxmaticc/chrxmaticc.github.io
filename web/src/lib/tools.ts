@@ -11,7 +11,7 @@ import { webSearch, fetchUrl, isBlockedHost } from "./search";
 import { browserProvider, browserProviderLabel, startBrowserTask, waitForBrowserTask, parseBrowserRunId } from "./browser";
 import { imageUrl } from "./ai";
 import { col, get, insert, update, getSetting, setSetting } from "./store";
-import { spotifyControl, type SpotifyAction } from "./spotify";
+import { spotifySearch } from "./spotify";
 import { callBridge, getDiscordLink } from "./discord";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -662,31 +662,35 @@ const TOOLS: Tool[] = [
   {
     name: "spotify",
     description:
-      "Control the user's connected Spotify account. Actions: status (what is playing), play, pause, next, previous, play_query (search and play a song), queue (search and add a song to the queue), search, play_uri (uri), seek (value in ms), volume (value 0-100), shuffle (value true/false), repeat (value off/context/track), devices, transfer (device_id, moves playback there). Use this when the user asks to play, pause, skip, search or change music. If Spotify is not connected, tell the user to connect it in Music or Apps. Users can also run /music commands in chat for direct Spotify control.",
+      "Play music from Spotify. No Spotify login or Premium is needed. Use this when the user asks to play a song, album or playlist, or to search for music. Call it with query (song, album or playlist name plus artist if known) and type: track for a song, album for an album, playlist for a playlist, or any if unsure. It searches Spotify and returns the top match; the site shows an official Spotify player card in the chat with that type and id, and the user presses Play on the card to listen. You cannot pause, skip, change volume or queue. Never say the song is already playing: say it is ready in the player card and to press Play. If it returns an error, tell the user what it says.",
     parameters: obj(
       {
-        action: {
+        query: { type: "string", description: "song, album or playlist name, plus the artist if the user gave one" },
+        type: {
           type: "string",
-          enum: [
-            "status", "play", "pause", "next", "previous", "play_query", "queue", "search", "play_uri",
-            "seek", "volume", "shuffle", "repeat", "devices", "transfer",
-          ],
+          enum: ["track", "album", "playlist", "any"],
+          description: "track for a song, album for an album, playlist for a playlist, any if unsure (default any)",
         },
-        query: { type: "string", description: "song name or artist to search for (for play_query, queue and search)" },
-        uri: { type: "string", description: "Spotify track URI for play_uri" },
-        value: { description: "value for seek (milliseconds), volume (0-100), shuffle (true/false) or repeat (off/context/track)" },
-        device_id: { type: "string", description: "Spotify device id for transfer" },
       },
-      ["action"]
+      ["query"]
     ),
-    async run(args, ctx) {
-      const action = String(args.action || "status") as SpotifyAction;
-      return await spotifyControl(ctx.userId, action, args.query ? String(args.query) : undefined, {
-        value: args.value,
-        uri: args.uri ? String(args.uri) : undefined,
-        deviceId: args.device_id ? String(args.device_id) : undefined,
-        play: action === "transfer" ? true : undefined,
-      });
+    async run(args) {
+      const query = String(args.query || "").trim();
+      if (!query) return { error: "say which song, album or playlist to play." };
+      try {
+        const pick = await spotifySearch(query, args.type);
+        return {
+          ok: true,
+          id: pick.id,
+          type: pick.type,
+          name: pick.name,
+          artist: pick.artist,
+          embedUrl: pick.embedUrl,
+          note: "The Spotify player card with this type and id is shown in the chat. Tell the user to press Play on the card. No Spotify login is needed.",
+        };
+      } catch (e: any) {
+        return { error: e?.message || "Spotify search failed" };
+      }
     },
   },
   {

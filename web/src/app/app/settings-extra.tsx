@@ -443,10 +443,7 @@ export function PluginsPanel({ status, refreshStatus }: { status: any; refreshSt
 
 export function AppsPanel({ status }: { status: any }) {
   const [info, setInfo] = useState<any>(null);
-  const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
-  const [msg, setMsg] = useState("");
-  const [q, setQ] = useState("");
   const [dc, setDc] = useState<any>(null);
   const [dcBusy, setDcBusy] = useState("");
   const [dcErr, setDcErr] = useState("");
@@ -513,36 +510,7 @@ export function AppsPanel({ status }: { status: any }) {
     }
   }
 
-  async function act(action: string) {
-    if (busy) return;
-    setBusy(action);
-    setErr("");
-    setMsg("");
-    try {
-      if (action === "disconnect") {
-        await api("/api/apps/spotify", { method: "DELETE" });
-        setMsg("Spotify disconnected.");
-        await load();
-        return;
-      }
-      const d = await api("/api/apps/spotify", {
-        method: "POST",
-        body: JSON.stringify({ action, query: action === "play_query" ? q : undefined }),
-      });
-      if (d.error) setErr(d.error);
-      else if (d.message) setMsg(d.message);
-      if (action === "play_query" && !d.error) setQ("");
-      await load();
-    } catch (e: any) {
-      setErr(e.message || "spotify action failed");
-    } finally {
-      setBusy("");
-    }
-  }
-
   const configured = Boolean(info?.configured);
-  const connected = Boolean(info?.connected);
-  const pb = info?.playback;
   const dcConfigured = Boolean(dc?.configured);
   const dcLinked = dc?.linked || null;
   const codeBox = linkCode ? (
@@ -560,7 +528,7 @@ export function AppsPanel({ status }: { status: any }) {
     <div className="page">
       <div className="page-inner">
         <h2>Apps</h2>
-        <p className="lead">Connect apps so chromed can control them for you. Discord is here now: link your Discord account, then say &quot;hey, check out https://discord.gg/...&quot; or &quot;dm me and say hi&quot; in chat. Spotify is here too: ask a bot to play, pause or skip a song, or use the buttons below.</p>
+        <p className="lead">Connect apps so chromed can control them for you. Discord is here now: link your Discord account, then say &quot;hey, check out https://discord.gg/...&quot; or &quot;dm me and say hi&quot; in chat. Spotify needs no linking: search a song, album or playlist in the Music tab or chat and press play on the official Spotify player card.</p>
 
         <div className="card">
           <h3><Icon name="chat" size={17} /> Discord {dcLinked && <span className="state-tag on">linked</span>}</h3>
@@ -613,53 +581,24 @@ export function AppsPanel({ status }: { status: any }) {
         </div>
 
         <div className="card">
-          <h3><Icon name="music" size={17} /> Spotify {connected && <span className="state-tag on">connected</span>}</h3>
+          <h3><Icon name="music" size={17} /> Spotify {configured && <span className="state-tag on">on</span>}</h3>
           {!info && !err && <div className="desc">loading…</div>}
           {info && !configured && (
             <div className="desc" style={{ marginBottom: 0 }}>
-              Spotify is not set up on this server yet. In the Spotify Developer Dashboard make an app, add this redirect URL: <span className="mono">{info.redirectUri || "https://your-site.vercel.app/api/apps/spotify/callback"}</span>, then add <span className="mono">SPOTIFY_CLIENT_ID</span> and <span className="mono">SPOTIFY_CLIENT_SECRET</span> on Vercel, and set <span className="mono">APP_URL</span> to your site URL.
+              Spotify is not set up on this server yet. In the Spotify Developer Dashboard make an app, then add <span className="mono">SPOTIFY_CLIENT_ID</span> and{" "}
+              <span className="mono">SPOTIFY_CLIENT_SECRET</span> on Vercel. No redirect URL and no login are needed.
             </div>
           )}
-          {info && configured && !connected && (
+          {info && configured && (
             <>
-              <div className="desc">Connect your Spotify account to play music in the Music tab and control it with /music in chat. In-browser playback needs Spotify Premium; control of other Spotify devices works on Free too.</div>
-              <a className="btn pri" href="/api/apps/spotify/start"><Icon name="music" size={15} /> connect Spotify</a>
+              <div className="desc">
+                Spotify is on for everyone. No Spotify login, no Premium and no Spotify app are needed. Search a song, album or playlist in the Music tab, or type{" "}
+                <span className="mono">/music play daft punk</span> in chat. The official Spotify player card opens and you press play on it.
+              </div>
+              <a className="btn pri" href="/app?tab=music"><Icon name="music" size={15} /> open Music</a>
             </>
           )}
-          {info && configured && connected && (
-            <>
-              <div className="player">
-                {pb?.image ? (
-                  <img src={pb.image} alt="" className="player-art" />
-                ) : (
-                  <div className="player-art ph"><Icon name="play" size={22} /></div>
-                )}
-                <div className="grow">
-                  <b>{pb ? pb.track : "nothing playing right now"}</b>
-                  <small>
-                    {pb
-                      ? [pb.artists, pb.album].filter(Boolean).join(" · ")
-                      : `connected as ${info.userName || "Spotify user"}. start a song on any Spotify device, then press play.`}
-                  </small>
-                  {pb?.device ? <small>device: {pb.device}{pb.isPlaying ? "" : " · paused"}</small> : null}
-                </div>
-              </div>
-              <div className="rowflex" style={{ marginTop: 12 }}>
-                <button type="button" className="btn sm icon-only" onClick={() => act("previous")} disabled={Boolean(busy)} title="Previous track" aria-label="Previous track"><Icon name="back" size={15} /></button>
-                <button type="button" className="btn pri sm icon-only" onClick={() => act(pb?.isPlaying ? "pause" : "play")} disabled={Boolean(busy)} title={pb?.isPlaying ? "Pause" : "Play"} aria-label={pb?.isPlaying ? "Pause" : "Play"}><Icon name={pb?.isPlaying ? "pause" : "play"} size={15} /></button>
-                <button type="button" className="btn sm icon-only" onClick={() => act("next")} disabled={Boolean(busy)} title="Next track" aria-label="Next track"><Icon name="skip" size={15} /></button>
-                <button type="button" className="btn sm" onClick={() => act("status")} disabled={Boolean(busy)}><Icon name="refresh" size={14} /> refresh</button>
-                <button type="button" className="btn sm" onClick={() => act("disconnect")} disabled={Boolean(busy)}><Icon name="x" size={14} /> disconnect</button>
-              </div>
-              <form className="rowflex" style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); act("play_query"); }}>
-                <input className="inp" style={{ flex: 1, minWidth: 200 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="search and play a song or artist…" aria-label="Search Spotify" />
-                <button className="btn" disabled={Boolean(busy) || !q.trim()} type="submit"><Icon name="search" size={14} /> play</button>
-              </form>
-            </>
-          )}
-          {info?.error && <p className="err" style={{ marginTop: 10 }}><Icon name="alert" size={13} /> {info.error}</p>}
           {err && <p className="err" style={{ marginTop: 10 }}><Icon name="alert" size={13} /> {err}</p>}
-          {msg && <p style={{ marginTop: 10, fontSize: 12.5 }}><Icon name="check" size={13} /> {msg}</p>}
         </div>
 
         <div className="card">
