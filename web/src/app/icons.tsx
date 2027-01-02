@@ -1,6 +1,7 @@
 // Monochrome SVG icon set. No emoji, no raster images.
 
 import React from "react";
+import { PFP_BRAILLE_ROWS } from "./portrait";
 
 export type IconName =
   | "plus"
@@ -143,20 +144,39 @@ export function Icon({
   );
 }
 
-/** Chromed mark. Dark tile with one bright gold ring. */
+/** Chromed pfp. Dark tile with the profile picture drawn in white braille text. */
 export function ChromedMark({ size = 32, className }: { size?: number; className?: string }) {
+  const rows = PFP_BRAILLE_ROWS.length;
+  const fontSize = 5.45;
+  const lineHeight = 5.95;
+  const startY = (64 - rows * lineHeight) / 2 + fontSize * 0.8;
   return (
     <svg className={className} width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-      <rect x="2" y="2" width="60" height="60" rx="16" fill="#0e0e10" stroke="rgba(255,212,0,0.36)" strokeWidth="1.5" />
-      <circle cx="32" cy="32" r="18" fill="none" stroke="#ffd400" strokeWidth="6.5" strokeDasharray="76 38" strokeLinecap="round" transform="rotate(-50 32 32)" />
-      <circle cx="32" cy="32" r="6.5" fill="#ffd400" />
+      <rect x="2" y="2" width="60" height="60" rx="15" fill="#0d0d10" stroke="rgba(255,255,255,0.24)" strokeWidth="1.4" />
+      <text
+        x="32"
+        y={startY}
+        textAnchor="middle"
+        fill="#f7f3ea"
+        fontSize={fontSize}
+        fontWeight="400"
+        fontFamily="'DejaVu Sans Mono', 'Apple Braille', 'Segoe UI Symbol', 'Noto Sans Symbols 2', monospace"
+        style={{ whiteSpace: "pre" }}
+      >
+        {PFP_BRAILLE_ROWS.map((row, i) => (
+          <tspan key={i} x="32" dy={i === 0 ? 0 : lineHeight}>
+            {row}
+          </tspan>
+        ))}
+      </text>
     </svg>
   );
 }
 
-/** Deterministic SVG sigil for a bot. Uses the first letter of the name, no emoji. */
+/** Deterministic SVG sigil for a bot. The default chromed bot uses the text pfp; others use the first letter. */
 export function BotSigil({ name, size = 32, className }: { name?: string; size?: number; className?: string }) {
   const clean = (name || "chromed").trim();
+  if (!clean || clean.toLowerCase() === "chromed") return <ChromedMark size={size} className={className} />;
   const label = (clean.charAt(0) || "C").toUpperCase();
   const seed = [...clean].reduce((a, c) => a + c.charCodeAt(0), 0);
   const rot = (seed % 6) * 60;

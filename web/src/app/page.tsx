@@ -4,6 +4,7 @@ import { ChromedMark, Icon } from "./icons";
 import { EnginePreview, HeroStage } from "./landing-art";
 import { LandingTabs } from "./landing-tabs";
 import { SkylightCards } from "./skylight-cards";
+import { TextPortrait } from "./text-portrait";
 import "./landing.css";
 
 const META_DESC = "chromed is a free, unlimited ai with a real personality. run a squad of bots at once, sync with GitHub, send email, search the web, make images. invite-only beta, no tiers.";
@@ -96,7 +97,7 @@ const FAQS = [
   },
   {
     q: "what themes are there?",
-    a: "skylight is the calm sky theme with drifting clouds, a serif font toggle and orange and white start cards you can hide. the others are OLED, Dark, Light White, Dusk, Sage and Sand. use the theme button in the corner to switch at any time, and toggle the font or cards there too.",
+    a: "skylight is the calm sky theme with drifting clouds, a serif font toggle and orange and white start cards you can hide. the others are OLED, Dark, Light White, Dusk, Sage and Sand. the theme and font button sits tilted inside the what's inside card on Skylight, and floats in the corner on other themes or when cards are off. use it to switch at any time, and toggle the font or cards there too.",
   },
 ];
 
@@ -151,6 +152,7 @@ export default function LandingPage() {
         </section>
 
         <section id="features" className="land-section">
+          <TextPortrait />
           <div className="section-head">
             <h2>What chromed does</h2>
             <p>Every tool in one place. Pick what each bot can touch and set it up from chat or the dashboard.</p>

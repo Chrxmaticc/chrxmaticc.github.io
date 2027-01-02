@@ -1361,3 +1361,114 @@ html[data-font="serif"] .lock h1 { font-family: var(--serif-font); font-weight: 
   .music-art { width: 120px; height: 120px; }
   .music-vol { margin-left: 0; }
 }
+
+/* ── command-text portrait above "what chromed does" ───────────────── */
+html[data-theme] {
+  --tp-ink: #f0eee6;
+  --tp-glow: none;
+}
+html[data-theme="dark"] { --tp-ink: #f0eee6; --tp-glow: drop-shadow(0 16px 34px rgba(0, 0, 0, 0.5)); }
+html[data-theme="oled"] { --tp-ink: #f1f0e9; --tp-glow: drop-shadow(0 16px 34px rgba(0, 0, 0, 0.75)); }
+html[data-theme="lightwhite"] { --tp-ink: #141311; --tp-glow: none; }
+html[data-theme="dusk"] { --tp-ink: #d5dafb; --tp-glow: drop-shadow(0 16px 34px rgba(0, 0, 0, 0.45)); }
+html[data-theme="sage"] { --tp-ink: #2f4a34; --tp-glow: none; }
+html[data-theme="sand"] { --tp-ink: #4a3722; --tp-glow: none; }
+html[data-theme="skylight"] { --tp-ink: #1b1838; --tp-glow: none; }
+
+.tp-section { margin: 0 0 56px; }
+.tp-frame { display: flex; flex-direction: column; align-items: center; gap: 16px; margin: 0; }
+.tp-stage { display: grid; max-width: 100%; padding: 4px 0 2px; }
+.tp-copy {
+  grid-area: 1 / 1;
+  margin: 0;
+  font-family: "Geist Mono", ui-monospace, "DejaVu Sans Mono", monospace;
+  font-weight: 600;
+  font-size: clamp(5.5px, 0.5vw + 5px, 12.4px);
+  line-height: 0.92;
+  letter-spacing: 0;
+  white-space: pre;
+  text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tp-ghost { display: none; }
+.tp-ink { color: var(--tp-ink); filter: var(--tp-glow); }
+html[data-theme="skylight"] .tp-ghost {
+  display: block;
+  color: transparent;
+  -webkit-text-stroke: 1.2px rgba(20, 15, 54, 0.92);
+  transform: translate(0.55px, 0.55px);
+}
+html[data-theme="skylight"] .tp-ink {
+  background-image: linear-gradient(100deg, #6d2be0 0%, #1f6fe8 11%, #0496b8 22%, #d62f8f 36%, #f26a2e 50%, #7c3aed 64%, #0496b8 78%, #e33a8a 90%, #6d2be0 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: tp-holo 18s ease-in-out infinite alternate;
+  filter: drop-shadow(0 1px 0 rgba(16, 12, 44, 0.3)) drop-shadow(0 14px 26px rgba(35, 27, 88, 0.24));
+}
+@keyframes tp-holo {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="skylight"] .tp-ink { animation: none; }
+}
+.tp-cap { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 6px 14px; text-align: center; max-width: 680px; }
+.tp-kicker {
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--lfg);
+  opacity: 0.72;
+}
+.tp-note { font-size: 12.5px; line-height: 1.55; color: var(--lmut); }
+.tp-note code {
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--lline2);
+  background: var(--lsurf3);
+  color: var(--lfg);
+}
+
+/* ── theme/font button sits inside the "what's inside" card, tilted ── */
+.sky-card-look { margin-left: auto; display: inline-flex; align-items: center; }
+.look-wrap.in-card {
+  position: relative;
+  display: inline-flex;
+  transform: rotate(-0.9deg); /* straighten inside the 0.9deg paper card */
+}
+.look-fab.in-card {
+  position: static;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  height: 34px;
+  transform: rotate(-3.2deg);
+  border-color: rgba(22, 22, 29, 0.22);
+  background: #17161d;
+  color: #f7f4ee;
+  box-shadow: 0 12px 24px -14px rgba(40, 30, 20, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.look-fab.in-card:hover {
+  transform: rotate(-3.2deg) translateY(-1px);
+  border-color: #c9502a;
+}
+.look-panel.in-card {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  z-index: 150;
+  width: min(310px, calc(100vw - 24px));
+  transform-origin: bottom right;
+}
+@media (max-width: 480px) {
+  .tp-section { margin-bottom: 44px; }
+  .tp-cap { gap: 4px 10px; }
+  .tp-note { font-size: 12px; }
+}

@@ -60,6 +60,7 @@ export function SkylightCards() {
           <a href="#features" className="sky-card-link">
             see what it does <Icon name="arrowRight" size={14} />
           </a>
+          <div className="sky-card-look" id="sky-look-slot" />
         </div>
       </article>
     </div>
