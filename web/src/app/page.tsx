@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChromedMark, Icon } from "./icons";
 import { EnginePreview, HeroStage } from "./landing-art";
 import { LandingTabs } from "./landing-tabs";
+import { SkylightCards } from "./skylight-cards";
 import "./landing.css";
 
 const META_DESC = "chromed is a free, unlimited ai with a real personality. run a squad of bots at once, sync with GitHub, send email, search the web, make images. invite-only beta, no tiers.";
@@ -45,6 +46,8 @@ const FEATURES: { title: string; text: string }[] = [
   { title: "Image generation", text: "Make visuals from a prompt without leaving the chat." },
   { title: "Memory", text: "Facts stick across chats, so you repeat less." },
   { title: "Scheduled jobs", text: "Give a bot a standing job. Cron wakes it up on time." },
+  { title: "Discord command center", text: "All 97 Chromed bot commands run from the site in the server and channel you pick. Or tell the agent what to build." },
+  { title: "Music in this tab", text: "Connect Spotify and lock in. Play, search, queue and skip from the Music tab, or with /music in chat." },
 ];
 
 const STEPS: { title: string; text: string }[] = [
@@ -87,6 +90,14 @@ const FAQS = [
     q: "does it remember things?",
     a: "yes. the remember tool saves facts that every bot reads, and each bot keeps its own chat history. you can edit or delete memory facts at any time.",
   },
+  {
+    q: "can i use spotify and my discord bot from the site?",
+    a: "yes. connect Spotify under Apps to play music right in the site (in-browser playback needs Spotify Premium), then use the Music tab or /music in chat. link Discord under Apps, open the Discord tab, pick a server and channel, and run any bot command. you can also tell the agent what to change, like create 41 chattable channels.",
+  },
+  {
+    q: "what themes are there?",
+    a: "skylight is the calm sky theme with drifting clouds, a serif font toggle and orange and white start cards you can hide. the others are OLED, Dark, Light White, Dusk, Sage and Sand. use the theme button in the corner to switch at any time, and toggle the font or cards there too.",
+  },
 ];
 
 export default function LandingPage() {
@@ -120,7 +131,7 @@ export default function LandingPage() {
           <h1>Make chromed your own.</h1>
           <div className="land-hero-meta">
             <div className="hero-copy">
-              <p>Say what you want to build. chromed runs a squad of bots that read your repo, ship commits, send email, search the web, and make images.</p>
+              <p>Say what you want to build. chromed runs a squad of bots that read your repo, ship commits, send email, search the web, and make images. Then lock in with Spotify in the browser and every Discord bot command in one calm place.</p>
               <p className="hero-copy-sub">Free forever. Invite-only beta. No tiers.</p>
             </div>
             <div className="hero-act">
@@ -135,6 +146,7 @@ export default function LandingPage() {
               </p>
             </div>
           </div>
+          <SkylightCards />
           <HeroStage />
         </section>
 

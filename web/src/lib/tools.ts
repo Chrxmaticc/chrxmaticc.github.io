@@ -662,17 +662,31 @@ const TOOLS: Tool[] = [
   {
     name: "spotify",
     description:
-      "Control the user's connected Spotify account. Actions: status (what is playing), play, pause, next, previous, play_query (search and play a song), search. Use this when the user asks to play, pause, skip or change music. If Spotify is not connected, tell the user to connect it in Apps.",
+      "Control the user's connected Spotify account. Actions: status (what is playing), play, pause, next, previous, play_query (search and play a song), queue (search and add a song to the queue), search, play_uri (uri), seek (value in ms), volume (value 0-100), shuffle (value true/false), repeat (value off/context/track), devices, transfer (device_id, moves playback there). Use this when the user asks to play, pause, skip, search or change music. If Spotify is not connected, tell the user to connect it in Music or Apps. Users can also run /music commands in chat for direct Spotify control.",
     parameters: obj(
       {
-        action: { type: "string", enum: ["status", "play", "pause", "next", "previous", "play_query", "search"] },
-        query: { type: "string", description: "song name or artist to search for (for play_query and search)" },
+        action: {
+          type: "string",
+          enum: [
+            "status", "play", "pause", "next", "previous", "play_query", "queue", "search", "play_uri",
+            "seek", "volume", "shuffle", "repeat", "devices", "transfer",
+          ],
+        },
+        query: { type: "string", description: "song name or artist to search for (for play_query, queue and search)" },
+        uri: { type: "string", description: "Spotify track URI for play_uri" },
+        value: { description: "value for seek (milliseconds), volume (0-100), shuffle (true/false) or repeat (off/context/track)" },
+        device_id: { type: "string", description: "Spotify device id for transfer" },
       },
       ["action"]
     ),
     async run(args, ctx) {
       const action = String(args.action || "status") as SpotifyAction;
-      return await spotifyControl(ctx.userId, action, args.query ? String(args.query) : undefined);
+      return await spotifyControl(ctx.userId, action, args.query ? String(args.query) : undefined, {
+        value: args.value,
+        uri: args.uri ? String(args.uri) : undefined,
+        deviceId: args.device_id ? String(args.device_id) : undefined,
+        play: action === "transfer" ? true : undefined,
+      });
     },
   },
   {
@@ -686,8 +700,9 @@ const TOOLS: Tool[] = [
       "'send_message' (channel, content), 'create_channel' (name, type, category, topic), 'edit_channel' (channel, name, topic, slowmode...), 'move_channel' (channel, under/above), 'delete_channel', 'set_channel_permissions', " +
       "'create_role' (name, color, permissions), 'edit_role', 'delete_role', 'assign_role' (user, role, action add/remove), 'moderate_member' (user, action kick/ban/unban/timeout/untimeout, reason, duration), " +
       "'set_nickname', 'edit_server', 'create_invite', 'create_thread', 'purge_messages'. " +
+      "Bot commands and the agent: 'commands' lists every Chromed bot slash command with its options. 'run_command' runs any of those commands in a chosen server, channel and as the linked account (command: command name without slash, args: prefix-style arguments such as 'message: \"hello\"' or 'clear'; required subcommand words come first, e.g. command: 'snipe', args: 'clear'). 'agent' runs the natural-language agent in the server (prompt, server, optional channel); use it for requests like 'create 41 chattable channels', making layouts, roles, permissions or posting messages. The agent needs the linked account to be admin/owner or have a role verified with /agent verify, and the agent must be turned on with /agent verify. " +
       "If the user shares a server invite and asks to check it out, use 'check' first. If check says bot_in_server is false, give the user the add_bot_url so they can add the bot. " +
-      "Never claim something worked unless the result says ok:true. If the result says not_admin or no_discord_linked, explain that to the user.",
+      "Never claim something worked unless the result says ok:true. If the result says not_admin, agent_locked or no_discord_linked, explain that to the user.",
     parameters: obj(
       {
         action: {
@@ -696,7 +711,7 @@ const TOOLS: Tool[] = [
             "check", "overview", "channels", "roles", "members", "read_messages", "my_servers", "dm",
             "send_message", "create_channel", "edit_channel", "move_channel", "delete_channel", "set_channel_permissions",
             "create_role", "edit_role", "delete_role", "assign_role", "moderate_member", "set_nickname", "edit_server",
-            "create_invite", "create_thread", "purge_messages",
+            "create_invite", "create_thread", "purge_messages", "commands", "run_command", "agent",
           ],
         },
         invite: { type: "string", description: "Discord invite link or code, e.g. https://discord.gg/abc123" },
@@ -738,6 +753,9 @@ const TOOLS: Tool[] = [
         max_uses: { type: "number" },
         count: { type: "number" },
         duration: { type: "string", description: "for timeout, e.g. 30m, 2h, 1d" },
+        command: { type: "string", description: "for run_command: bot slash command name without the slash, e.g. 'snipe' or 'say'" },
+        args: { type: "string", description: "for run_command: arguments in prefix style, e.g. 'clear' or 'message: \"hello\" channel: #general'" },
+        prompt: { type: "string", description: "for agent: what the user wants changed in the server, in plain words" },
       },
       ["action"]
     ),
@@ -754,6 +772,7 @@ const TOOLS: Tool[] = [
       const action = String(args.action || "").trim();
       const actor = link.id;
       const READ = new Set(["check", "overview", "channels", "roles", "members", "read_messages", "my_servers"]);
+      if (action === "commands") return await callBridge("commands", { actor }, 15000);
       if (action === "dm") {
         const message = String(args.message || args.content || "").trim();
         if (!message) return { ok: false, error: "empty_message", message: "write what to say in the DM (message)." };
@@ -767,9 +786,9 @@ const TOOLS: Tool[] = [
         if (last?.invite) invite = last.invite;
         else if (last?.server) server = last.server;
       }
-      const call = async (act: string, payload: Record<string, unknown>) => {
-        const out = await callBridge(act, payload);
-        if (out?.ok && act !== "my_servers" && (invite || server)) {
+      const call = async (act: string, payload: Record<string, unknown>, timeoutMs?: number) => {
+        const out = await callBridge(act, payload, timeoutMs);
+        if (out?.ok && act !== "my_servers" && act !== "commands" && (invite || server)) {
           await setSetting(ctx.userId, "discordServer", {
             ...(invite ? { invite } : {}),
             ...(server ? { server } : {}),
@@ -786,6 +805,27 @@ const TOOLS: Tool[] = [
           if (args[k] !== undefined && args[k] !== "") payload[k] = args[k];
         }
         return await call(action, payload);
+      }
+      if (action === "run_command") {
+        const command = String(args.command || "").trim().replace(/^\//, "");
+        const channel = String(args.channel || "").trim();
+        if (!command) return { ok: false, error: "no_command", message: "say which bot command to run (command), for example 'help' or 'snipe'." };
+        if (!channel) return { ok: false, error: "no_channel", message: "pick a channel first (channel: name, #name or id)." };
+        return await call(
+          "run_command",
+          { actor, ...(invite ? { invite } : {}), ...(server ? { server } : {}), channel, command, args: String(args.args || args.text || "") },
+          25000
+        );
+      }
+      if (action === "agent") {
+        const prompt = String(args.prompt || "").trim();
+        const channel = String(args.channel || "").trim();
+        if (!prompt) return { ok: false, error: "empty_prompt", message: "say what the agent should change in the server (prompt)." };
+        return await call(
+          "agent_run",
+          { actor, ...(invite ? { invite } : {}), ...(server ? { server } : {}), ...(channel ? { channel } : {}), prompt },
+          55000
+        );
       }
       // Server changes: forward the tool args to the bot's admin agent tools.
       const a: Record<string, unknown> = {};

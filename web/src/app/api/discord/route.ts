@@ -2,6 +2,7 @@ import { ok, bad, body, requireUser, isResponse } from "@/lib/api";
 import { botConfigured, bridgePing, callBridge, clearDiscordLink, getDiscordLink, makeLinkCode } from "@/lib/discord";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 /** Discord connection state for this account. */
 export async function GET() {
@@ -19,12 +20,16 @@ export async function GET() {
   return ok({ configured, linked, bot });
 }
 
-/** Body: { action: "code" | "hi" | "ping" | "unlink" } */
+/**
+ * Body: { action: "code" | "hi" | "ping" | "unlink" | "servers" | "channels" | "roles" | "commands" | "run_command" | "agent", ... }
+ * commands / run_command / agent talk to the bot's /bridge endpoint as the linked Discord account.
+ */
 export async function POST(req: Request) {
   const a = await requireUser();
   if (isResponse(a)) return a;
-  const b = await body<{ action?: string }>(req);
+  const b = await body<any>(req);
   const action = String(b.action || "");
+
   if (action === "code") {
     if (!botConfigured()) return bad("the Discord bot bridge is not set up on this server yet");
     const c = await makeLinkCode(a.userId);
@@ -51,6 +56,51 @@ export async function POST(req: Request) {
     );
     return ok(r);
   }
+
+  const BRIDGE_ACTIONS = ["servers", "channels", "roles", "commands", "run_command", "agent"];
+  if (BRIDGE_ACTIONS.includes(action)) {
+    if (!botConfigured()) return bad("the Discord bot bridge is not set up on this server yet");
+    const linked = await getDiscordLink(a.userId);
+    if (!linked?.id) return bad("link your Discord account first");
+    const actor = linked.id;
+    const server = String(b.server || "").trim();
+    const channel = String(b.channel || "").trim();
+
+    if (action === "servers") {
+      const r = await callBridge("my_servers", { actor }, 15000);
+      if (!r.ok) return bad(r.message || "could not load your servers");
+      return ok(r);
+    }
+    if (action === "commands") {
+      const r = await callBridge("commands", { actor }, 15000);
+      return ok(r);
+    }
+    if (action === "channels" || action === "roles") {
+      if (!server) return bad("pick a server first");
+      const r = await callBridge(action, { actor, server }, 15000);
+      return ok(r);
+    }
+    if (action === "run_command") {
+      const command = String(b.command || "").trim();
+      if (!server || !channel || !command) return bad("pick a server, a channel and a command first");
+      const r = await callBridge(
+        "run_command",
+        { actor, server, channel, command, args: String(b.args || "") },
+        25000
+      );
+      return ok(r);
+    }
+    const prompt = String(b.prompt || "").trim();
+    if (!server) return bad("pick a server first");
+    if (!prompt) return bad("tell the agent what to change");
+    const r = await callBridge(
+      "agent_run",
+      { actor, server, ...(channel ? { channel } : {}), prompt },
+      58000
+    );
+    return ok(r);
+  }
+
   return bad("unknown discord action");
 }
 

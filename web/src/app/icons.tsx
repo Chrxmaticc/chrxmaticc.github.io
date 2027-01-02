@@ -47,7 +47,12 @@ export type IconName =
   | "thumbsDown"
   | "pause"
   | "skip"
-  | "back";
+  | "back"
+  | "music"
+  | "hash"
+  | "volume"
+  | "shuffle"
+  | "repeat";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
@@ -101,6 +106,11 @@ const PATHS: Record<IconName, React.ReactNode> = {
   pause: <><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></>,
   skip: <><path d="M5 4l10 8-10 8V4z" /><path d="M19 5v14" /></>,
   back: <><path d="M19 20L9 12l10-8v16z" /><path d="M5 19V5" /></>,
+  music: <><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>,
+  hash: <><path d="M4 9h16" /><path d="M4 15h16" /><path d="M10 3L8 21" /><path d="M16 3l-2 18" /></>,
+  volume: <><path d="M11 5L6 9H2v6h4l5 4V5z" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></>,
+  shuffle: <><path d="M16 3h5v5" /><path d="M4 20L21 3" /><path d="M21 16v5h-5" /><path d="M15 15l6 6" /><path d="M4 4l5 5" /></>,
+  repeat: <><path d="M17 1l4 4-4 4" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><path d="M7 23l-4-4 4-4" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /></>,
 };
 
 export function Icon({

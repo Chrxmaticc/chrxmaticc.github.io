@@ -2,11 +2,12 @@
 
 import type { IconName } from "../icons";
 import type { AskQuestion, SubBotView } from "@/lib/plugin-meta";
+import { DEFAULT_THEME, THEMES, type ThemeKey } from "@/lib/themes";
 
-export type Tab = "chat" | "team" | "bots" | "approvals" | "activity" | "github" | "email" | "apps" | "plugins" | "memory" | "settings";
+export type Tab = "chat" | "team" | "bots" | "discord" | "approvals" | "activity" | "github" | "email" | "apps" | "music" | "plugins" | "memory" | "settings";
 export type Strategy = "single" | "parallel" | "team";
 
-export type ThemeKey = "mono" | "gold";
+export type { ThemeKey };
 export type LayoutKey = "open" | "compact";
 
 export interface Profile {
@@ -20,12 +21,14 @@ export interface Appearance {
 }
 
 export const DEFAULT_PROFILE: Profile = { callUser: "", aiName: "" };
-export const DEFAULT_APPEARANCE: Appearance = { theme: "gold", layout: "open" };
+export const DEFAULT_APPEARANCE: Appearance = { theme: DEFAULT_THEME, layout: "open" };
 
-export const THEME_OPTIONS: { value: ThemeKey; label: string; swatch: string }[] = [
-  { value: "mono", label: "Mono", swatch: "linear-gradient(135deg,#ffffff 0 50%,#0a0a0a 50% 100%)" },
-  { value: "gold", label: "Gold", swatch: "#ffd400" },
-];
+export const THEME_OPTIONS: { value: ThemeKey; label: string; swatch: string; blurb: string }[] = THEMES.map((t) => ({
+  value: t.key,
+  label: t.label,
+  swatch: t.swatch,
+  blurb: t.blurb,
+}));
 
 export const LAYOUT_OPTIONS: { value: LayoutKey; label: string; blurb: string }[] = [
   { value: "open", label: "Open", blurb: "roomier spacing, easy to read" },
@@ -167,8 +170,8 @@ export const SLASH: { cmd: string; hint: string; icon: IconName; usage: string }
   { cmd: "/search", hint: "search the live web", icon: "search", usage: "/search best free model gateways" },
   { cmd: "/repo", hint: "work on your connected GitHub repo", icon: "gitBranch", usage: "/repo fix the typo in readme.md" },
   { cmd: "/terminal", hint: "run shell commands on the server", icon: "terminal", usage: "/terminal ls -la && uname -a" },
-  { cmd: "/music", hint: "control your Spotify (play, pause, skip)", icon: "play", usage: "/music play daft punk" },
-  { cmd: "/discord", hint: "check a Discord server or DM someone", icon: "chat", usage: "/discord check out https://discord.gg/xxxx" },
+  { cmd: "/music", hint: "Spotify: play, pause, skip, search, volume", icon: "music", usage: "/music play daft punk" },
+  { cmd: "/discord", hint: "Discord bot commands and agent", icon: "chat", usage: "/discord check out https://discord.gg/xxxx" },
   { cmd: "/browser", hint: "drive a real browser to use a website", icon: "globe", usage: "/browser go to news.ycombinator.com and list the top 5 posts" },
   { cmd: "/team", hint: "planner splits the job, bots merge answers", icon: "users", usage: "/team audit my repo and draft a release email" },
   { cmd: "/parallel", hint: "every bot answers at once", icon: "layers", usage: "/parallel roast my latest commit" },

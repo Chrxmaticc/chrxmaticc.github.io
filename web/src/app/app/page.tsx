@@ -38,6 +38,10 @@ import { HelpModal } from "./help-modal";
 import { LockScreen } from "./lock-screen";
 import { Palette } from "./palette";
 import { Sidebar } from "./sidebar";
+import { DiscordPanel } from "./discord-panel";
+import { MusicDock, MusicPanel, SpotifyProvider } from "./spotify-player";
+import { applyLook, hasStoredTheme } from "../theme";
+import { normalizeTheme } from "@/lib/themes";
 
 /** A chat turn that runs on the server. Kept in localStorage so the page can rejoin it after a reload. */
 interface ActiveJob {
@@ -229,7 +233,7 @@ export default function AppPage() {
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     const t = sp.get("tab");
-    const tabs: Tab[] = ["chat", "team", "bots", "approvals", "activity", "github", "email", "apps", "plugins", "memory", "settings"];
+    const tabs: Tab[] = ["chat", "team", "bots", "discord", "approvals", "activity", "github", "email", "apps", "music", "plugins", "memory", "settings"];
     if (t && tabs.includes(t as Tab)) setTab(t as Tab);
     const s = sp.get("spotify");
     if (s === "connected") notify("Spotify connected");
@@ -238,6 +242,14 @@ export default function AppPage() {
     else if (s === "error") notify("Spotify connection failed — try again");
     if (t || s) window.history.replaceState({}, "", "/app");
   }, [notify]);
+
+  // First visit on this browser: use the account's saved theme. The local picker wins after that.
+  useEffect(() => {
+    if (!status || status.locked) return;
+    const th = status.appearance?.theme;
+    if (!th) return;
+    if (!hasStoredTheme()) applyLook({ theme: normalizeTheme(th) }, { sync: false });
+  }, [status]);
 
   useEffect(() => {
     const el = taRef.current;
@@ -891,6 +903,108 @@ export default function AppPage() {
   }
 
   /** Runs a slash command. Returns true when the input was consumed. */
+  /** Spotify chat commands go straight to the Spotify API, no AI turn needed. */
+  async function runMusicSlash(args: string) {
+    const raw = args.trim();
+    const m = raw.match(/^(\S+)(?:\s+([\s\S]*))?$/);
+    const verb = (m?.[1] || "").toLowerCase();
+    const rest = (m?.[2] || "").trim();
+    const known = ["play", "resume", "p", "pause", "next", "skip", "prev", "previous", "back", "search", "find", "queue", "add", "volume", "vol", "shuffle", "repeat", "here", "transfer", "web", "device", "devices", "now", "status", "help", "?"];
+    let deviceId: string | undefined;
+    try {
+      deviceId = localStorage.getItem("chromed.spotify.device") || undefined;
+    } catch {}
+
+    setInput("");
+    setDismissPalette(false);
+    setTab("chat");
+    const pushUser = () => setMessages((mm) => [...mm, { kind: "user", text: `/music ${raw}`.trim() }]);
+    const pushBot = (text: string, isErr = false) =>
+      setMessages((mm) => [...mm, { kind: "bot", text, botName: bot?.name || "chromed", ...(isErr ? { error: true } : {}) }]);
+
+    const helpText = "Spotify commands: /music play <song> · pause · resume · next · prev · search <song> · queue <song> · volume <0-100> · shuffle on|off · repeat off|context|track · devices · here · now";
+    if (!raw || verb === "help" || verb === "?") {
+      pushUser();
+      pushBot(helpText);
+      return;
+    }
+
+    let action = "";
+    let query: string | undefined;
+    let value: number | string | boolean | undefined;
+    let transferHere = false;
+    if (verb === "play" || verb === "resume" || verb === "p") {
+      if (rest) {
+        action = "play_query";
+        query = rest;
+      } else action = "play";
+    } else if (verb === "pause") action = "pause";
+    else if (verb === "next" || verb === "skip") action = "next";
+    else if (verb === "prev" || verb === "previous" || verb === "back") action = "previous";
+    else if (verb === "search" || verb === "find") {
+      action = "search";
+      query = rest;
+    } else if (verb === "queue" || verb === "add") {
+      action = "queue";
+      query = rest;
+    } else if (verb === "volume" || verb === "vol") {
+      action = "volume";
+      value = Number(rest.replace("%", ""));
+    } else if (verb === "shuffle") {
+      action = "shuffle";
+      value = !["off", "false", "0", "no"].includes(rest.toLowerCase());
+    } else if (verb === "repeat") {
+      action = "repeat";
+      const r = rest.toLowerCase();
+      value = ["track", "context", "off"].includes(r) ? r : "off";
+    } else if (verb === "here" || verb === "transfer" || verb === "web" || verb === "device") {
+      transferHere = true;
+      action = "transfer";
+    } else if (verb === "devices") action = "devices";
+    else if (verb === "now" || verb === "status") action = "status";
+    else if (!known.includes(verb)) {
+      action = "play_query";
+      query = raw;
+    }
+
+    pushUser();
+    if (!action) {
+      pushBot(helpText);
+      return;
+    }
+    if (transferHere && !deviceId) {
+      pushBot("The browser player is not ready yet. Open the Music tab once and wait for 'in-browser player ready', then try /music here again.");
+      return;
+    }
+    if ((action === "play_query" || action === "queue" || action === "search") && !query) {
+      pushBot(`Say which song or artist, for example: /music ${action === "search" ? "search" : action === "queue" ? "queue" : "play"} daft punk`);
+      return;
+    }
+    try {
+      const useDevice = transferHere ? deviceId : deviceId && !["status", "devices", "search"].includes(action) ? deviceId : undefined;
+      const d = await api("/api/apps/spotify", {
+        method: "POST",
+        body: JSON.stringify({
+          action,
+          query,
+          value,
+          ...(useDevice ? { deviceId: useDevice } : {}),
+          ...(transferHere ? { play: true } : {}),
+        }),
+      });
+      let reply = "";
+      if (d?.error) reply = `Spotify: ${d.error}`;
+      else if (Array.isArray(d?.results)) reply = d.results.length ? `Songs: ${d.results.map((r: any) => `${r.track} — ${r.artists}`).join(" · ")}` : "No songs found.";
+      else if (Array.isArray(d?.devices)) reply = d.devices.length ? `Devices: ${d.devices.map((x: any) => `${x.name}${x.active ? " (active)" : ""}`).join(", ")}` : "No open Spotify devices.";
+      else if (action === "status") reply = d?.playback ? `${d.playback.isPlaying ? "Playing" : "Paused"}: ${d.playback.track} — ${d.playback.artists}${d.playback.device ? ` on ${d.playback.device}` : ""}` : "Nothing is playing right now.";
+      else reply = d?.message || "Done.";
+      pushBot(reply, Boolean(d?.error));
+      window.dispatchEvent(new Event("chromed-spotify-refresh"));
+    } catch (e: any) {
+      pushBot(`Spotify: ${e.message || "request failed"}`, true);
+    }
+  }
+
   function runSlash(raw: string, force = false): boolean {
     const trimmed = raw.trim();
     if (!trimmed.startsWith("/")) return false;
@@ -898,7 +1012,8 @@ export default function AppPage() {
     if (!m) return false;
     const cmd = "/" + m[1].toLowerCase();
     const args = (m[2] || "").trim();
-    const def = SLASH.find((s) => s.cmd === cmd);
+    let def = SLASH.find((s) => s.cmd === cmd);
+    if (!def && cmd === "/spotify") def = SLASH.find((s) => s.cmd === "/music");
     if (!def) return false;
     if (cmd === "/new") {
       newChat();
@@ -911,6 +1026,10 @@ export default function AppPage() {
     if (cmd === "/help") {
       setInput("");
       setShowHelp(true);
+      return true;
+    }
+    if (cmd === "/music" || cmd === "/spotify") {
+      void runMusicSlash(args);
       return true;
     }
     if (!args) {
@@ -1148,11 +1267,13 @@ export default function AppPage() {
   const nav: { key: Tab; label: string; icon: IconName }[] = [
     { key: "team", label: "Team mode", icon: "users" },
     { key: "bots", label: "Bots", icon: "bot" },
+    { key: "discord", label: "Discord", icon: "hash" },
     { key: "approvals", label: "Approvals", icon: "shield" },
     { key: "activity", label: "Activity", icon: "activity" },
     { key: "github", label: "GitHub sync", icon: "gitBranch" },
     { key: "email", label: "Email", icon: "mail" },
-    { key: "apps", label: "Apps", icon: "play" },
+    { key: "music", label: "Music", icon: "music" },
+    { key: "apps", label: "Apps", icon: "layers" },
     { key: "plugins", label: "Plugins", icon: "sparkles" },
     { key: "memory", label: "Memory", icon: "brain" },
     { key: "settings", label: "Settings", icon: "sliders" },
@@ -1164,7 +1285,8 @@ export default function AppPage() {
   const look = status?.appearance || DEFAULT_APPEARANCE;
 
   return (
-    <div className="app" data-theme={look.theme || "white"} data-layout={look.layout || "open"}>
+    <SpotifyProvider>
+    <div className="app" data-layout={look.layout || "open"}>
       <Sidebar
         bot={bot}
         bots={bots}
@@ -1203,6 +1325,7 @@ export default function AppPage() {
             )}
           </div>
           <div className="sp" />
+          <MusicDock onOpen={() => setTab("music")} />
           {tab !== "settings" && (
             <button className="pill" onClick={() => setTab("settings")} title="Settings"><Icon name="sliders" size={14} /> settings</button>
           )}
@@ -1455,6 +1578,8 @@ export default function AppPage() {
         {tab === "activity" && <ActivityPanel />}
         {tab === "github" && <GithubPanel refreshStatus={refreshStatus} status={status} onRefresh={refreshBots} />}
         {tab === "email" && <EmailPanel status={status} refreshStatus={refreshStatus} />}
+        {tab === "discord" && <DiscordPanel />}
+        {tab === "music" && <MusicPanel />}
         {tab === "apps" && <AppsPanel status={status} />}
         {tab === "plugins" && <PluginsPanel status={status} refreshStatus={refreshStatus} />}
         {tab === "memory" && <MemoryPanel />}
@@ -1485,6 +1610,7 @@ export default function AppPage() {
 
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
+    </SpotifyProvider>
   );
 }
 

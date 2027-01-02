@@ -16,6 +16,7 @@ import {
   type Profile,
 } from "./shared";
 import { StatusStrip, Switch } from "./admin-panels";
+import { applyLook as applyThemeLook } from "../theme";
 
 /* ── settings: names, appearance, invite keys + existing auto-approve ── */
 
@@ -112,6 +113,7 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
     try {
       const d = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ appearance: patch }) });
       if (d.appearance) setAppearance({ ...DEFAULT_APPEARANCE, ...d.appearance });
+      if (patch.theme) applyThemeLook({ theme: patch.theme }, { persist: true, sync: false });
       await refreshStatus();
     } catch (e: any) {
       setAppearance(prev);
@@ -222,8 +224,8 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
 
         <div className="card">
           <h3><Icon name="sparkles" size={17} /> appearance</h3>
-          <div className="desc">Pick pure monochrome or gold accents, and choose an open or compact layout. Changes apply right away.</div>
-          <div className="setting-main" style={{ marginBottom: 6 }}><b>palette</b></div>
+          <div className="desc">Pick a calm theme. Skylight has clouds, a serif font toggle and start cards; use the theme button in the corner to switch fast, toggle the font or hide the Skylight cards. Refresh the page after switching if the look does not update right away.</div>
+          <div className="setting-main" style={{ marginBottom: 6 }}><b>theme</b></div>
           <div className="theme-grid">
             {THEME_OPTIONS.map((t) => (
               <button
@@ -233,9 +235,11 @@ export function SettingsPanel2({ status, refreshStatus }: { status: any; refresh
                 onClick={() => applyLook({ theme: t.value })}
                 disabled={savingLook}
                 aria-pressed={appearance.theme === t.value}
+                title={t.blurb}
               >
                 <span className="theme-dot" style={{ background: t.swatch }} />
                 {t.label}
+                <small>{t.blurb}</small>
               </button>
             ))}
           </div>
@@ -578,6 +582,7 @@ export function AppsPanel({ status }: { status: any }) {
                     <button type="button" className="btn pri" onClick={() => dcAct("code")} disabled={Boolean(dcBusy)}>
                       <Icon name="chat" size={15} /> {dcBusy === "code" ? "making code…" : linkCode ? "make a new code" : "connect Discord"}
                     </button>
+                    <span className="dc-hint">then open the Discord tab to run commands and the agent.</span>
                   </div>
                   {codeBox}
                 </>
@@ -608,7 +613,7 @@ export function AppsPanel({ status }: { status: any }) {
         </div>
 
         <div className="card">
-          <h3><Icon name="play" size={17} /> Spotify {connected && <span className="state-tag on">connected</span>}</h3>
+          <h3><Icon name="music" size={17} /> Spotify {connected && <span className="state-tag on">connected</span>}</h3>
           {!info && !err && <div className="desc">loading…</div>}
           {info && !configured && (
             <div className="desc" style={{ marginBottom: 0 }}>
@@ -617,8 +622,8 @@ export function AppsPanel({ status }: { status: any }) {
           )}
           {info && configured && !connected && (
             <>
-              <div className="desc">Connect your Spotify account. Bots can then play, pause, skip and search songs when you ask. Playback control needs Spotify Premium.</div>
-              <a className="btn pri" href="/api/apps/spotify/start"><Icon name="play" size={15} /> connect Spotify</a>
+              <div className="desc">Connect your Spotify account to play music in the Music tab and control it with /music in chat. In-browser playback needs Spotify Premium; control of other Spotify devices works on Free too.</div>
+              <a className="btn pri" href="/api/apps/spotify/start"><Icon name="music" size={15} /> connect Spotify</a>
             </>
           )}
           {info && configured && connected && (

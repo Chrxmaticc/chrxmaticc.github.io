@@ -1,6 +1,7 @@
 // App settings stored in the account's settings collection.
 
 import { getSetting, setSetting } from "./store";
+import { DEFAULT_THEME, normalizeTheme, type ThemeKey } from "./themes";
 
 export interface AutoApprove {
   /** Send email at once without an approval step. */
@@ -56,10 +57,9 @@ export async function setProfile(userId: string, patch: Partial<Profile>): Promi
 
 /* ── appearance ────────────────────────────────────────── */
 
-export type ThemeKey = "mono" | "gold";
+export type { ThemeKey };
 export type LayoutKey = "open" | "compact";
 
-export const THEME_KEYS: ThemeKey[] = ["mono", "gold"];
 export const LAYOUT_KEYS: LayoutKey[] = ["open", "compact"];
 
 export interface Appearance {
@@ -67,11 +67,11 @@ export interface Appearance {
   layout: LayoutKey;
 }
 
-export const DEFAULT_APPEARANCE: Appearance = { theme: "gold", layout: "open" };
+export const DEFAULT_APPEARANCE: Appearance = { theme: DEFAULT_THEME, layout: "open" };
 
 export async function getAppearance(userId: string): Promise<Appearance> {
   const v = await getSetting<Partial<Appearance> | null>(userId, "appearance", null);
-  const theme = THEME_KEYS.includes(v?.theme as ThemeKey) ? (v!.theme as ThemeKey) : DEFAULT_APPEARANCE.theme;
+  const theme = normalizeTheme(v?.theme, DEFAULT_THEME);
   const layout = LAYOUT_KEYS.includes(v?.layout as LayoutKey) ? (v!.layout as LayoutKey) : DEFAULT_APPEARANCE.layout;
   return { theme, layout };
 }
@@ -79,7 +79,7 @@ export async function getAppearance(userId: string): Promise<Appearance> {
 export async function setAppearance(userId: string, patch: Partial<Appearance>): Promise<Appearance> {
   const cur = await getAppearance(userId);
   const next: Appearance = {
-    theme: THEME_KEYS.includes(patch.theme as ThemeKey) ? (patch.theme as ThemeKey) : cur.theme,
+    theme: patch.theme === undefined ? cur.theme : normalizeTheme(patch.theme, cur.theme),
     layout: LAYOUT_KEYS.includes(patch.layout as LayoutKey) ? (patch.layout as LayoutKey) : cur.layout,
   };
   await setSetting(userId, "appearance", next);
